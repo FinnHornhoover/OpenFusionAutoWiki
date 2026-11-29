@@ -11,6 +11,8 @@ function buildRelative(destination: string) {
   if (!/^(retrobution|beta-\d{8}(?:-fixed)?)$/.test(build)) return undefined;
   if ([...url.searchParams.keys()].some((key) => /^(?:id|entityId|npcId|itemId)$/i.test(key))) return undefined;
   const segments = parts.filter(Boolean);
+  // A build landing page names that build, rather than a topic within the viewer's build.
+  if (!segments.length) return undefined;
   if (segments.length >= 2 && /(?:^|-)\d+$/.test(decodeRoute(segments.at(-1)!))) return undefined;
   return 'wiki-build:/' + parts.join('/') + url.search + url.hash;
 }
