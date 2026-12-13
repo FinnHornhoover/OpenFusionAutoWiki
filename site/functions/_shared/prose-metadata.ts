@@ -92,5 +92,5 @@ export function withProseMetadata(sections: ProseSection[], current: ProseDocume
   const contributors = new Map(current.contributors?.map((contributor) => [contributor.id, contributor]));
   if (current.editedBy) contributors.set(current.editedBy.id, current.editedBy);
   contributors.set(editor.id, editor);
-  return { version: 1, sections: sections.map((section) => stamp(section)), editedBy: editor, contributors: [...contributors.values()] };
+  return { ...current, version: 1, sections: sections.map((section) => stamp(section)), updatedAt: now, editedBy: editor, contributors: [...contributors.values()] };
 }

@@ -1,4 +1,4 @@
-import { Link, Route, Routes, useMatch } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useMatch, useParams } from 'react-router-dom';
 import BuildSwitcher from './components/BuildSwitcher';
 import QuickPicks from './components/QuickPicks';
 import SearchBar from './components/SearchBar';
@@ -11,6 +11,13 @@ import PlayerStats from './pages/PlayerStats';
 import WorldMap from './pages/WorldMap';
 import Combinations from './pages/Combinations';
 import Outfits from './pages/Outfits';
+import TopicsIndex from './pages/TopicsIndex';
+
+function PreviousTopicsRoute() {
+  const { build, id } = useParams();
+  const location = useLocation();
+  return <Navigate replace to={{ pathname: `/${build}/topics${id ? '/' + encodeURIComponent(id) : ''}`, search: location.search, hash: location.hash }} />;
+}
 
 export default function App() {
   const isWorldMap = useMatch('/:build/map');
@@ -30,6 +37,9 @@ export default function App() {
           <Route path="/:build/outfits" element={<Outfits />} />
           <Route path="/:build/map" element={<WorldMap />} />
           <Route path="/:build/player-stats" element={<PlayerStats />} />
+          <Route path="/:build/topics" element={<TopicsIndex />} />
+          <Route path="/:build/other-information" element={<PreviousTopicsRoute />} />
+          <Route path="/:build/other-information/:id" element={<PreviousTopicsRoute />} />
           <Route path="/:build/:type" element={<EntityIndex />} />
           <Route path="/:build/:type/:id" element={<EntityPage />} />
           <Route path="*" element={<NotFound />} />

@@ -1,4 +1,5 @@
 import { base64url } from './auth';
+import { catalogPath, parseProseCatalog, type ProseCatalog } from './prose-topics';
 import type { ProseDocument } from '../../src/content/document';
 
 export interface GitHubWriteEnv {
@@ -29,12 +30,12 @@ function privateKeyBytes(pem: string) {
   return der(0x30, Uint8Array.of(0x02, 0x01, 0x00), algorithm, der(0x04, bytes));
 }
 
-export function githubRequest(path: string, token: string, body?: unknown) {
+export function githubRequest(path: string, token: string | undefined, body?: unknown) {
   return fetch(api + path, {
     method: body === undefined ? 'GET' : 'POST',
     redirect: 'manual',
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       Accept: 'application/vnd.github+json',
       'Content-Type': 'application/json',
       'User-Agent': 'OpenFusionAutoWiki',
@@ -65,26 +66,44 @@ export async function installationToken(env: GitHubWriteEnv, repository: string,
   return token;
 }
 
-export async function branchHead(repository: string, token: string) {
+export async function branchHead(repository: string, token?: string) {
   const response = await githubRequest(`/repos/${repository}/git/ref/heads/${branch}`, token);
   if (!response.ok) throw new Error('Content branch unavailable');
-  const data = await response.json() as { object: { sha: string } };
+  const data = await response.json() as { object?: { sha?: string } };
+  if (typeof data?.object?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(data.object.sha)) throw new Error('Invalid content branch head');
   return data.object.sha;
 }
 
-export async function documentAt(repository: string, token: string, path: string, head: string) {
+export async function documentAt(repository: string, token: string, path: string, head: string): Promise<{ revision: string | null; document: ProseDocument }> {
   const response = await githubRequest(`/repos/${repository}/contents/${path}?ref=${head}`, token);
-  if (response.status === 404) return { revision: null, document: { version: 1, sections: [] } satisfies ProseDocument };
+  if (response.status === 404) return { revision: null, document: { version: 1, sections: [] } };
   if (!response.ok) throw new Error('Content document unavailable');
   const data = await response.json() as { sha: string; content: string; encoding: string };
   if (data.encoding !== 'base64') throw new Error('Unexpected document encoding');
   const bytes = Uint8Array.from(atob(data.content.replace(/\s/g, '')), (char) => char.charCodeAt(0));
   const document: ProseDocument = JSON.parse(new TextDecoder().decode(bytes));
+  if (document?.version !== 1 || !Array.isArray(document.sections)) throw new Error('Invalid prose document');
   return { revision: data.sha, document };
 }
 
-export async function commitDocument(repository: string, token: string, path: string, expectedHeadOid: string, document: ProseDocument) {
+export async function proseCatalogAt(repository: string, ref: string, token?: string): Promise<ProseCatalog> {
+  const response = await fetch(`${api}/repos/${repository}/contents/${catalogPath}?ref=${ref}`, {
+    headers: { Accept: 'application/vnd.github.raw+json', 'User-Agent': 'OpenFusionAutoWiki', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    redirect: 'manual',
+  });
+  if (response.status === 404) {
+    // GitHub uses the same status for inaccessible repositories and absent files.
+    if (ref === branch) await branchHead(repository, token);
+    return { version: 1, topics: {} };
+  }
+  if (!response.ok) throw new Error('Prose catalog unavailable');
+  return parseProseCatalog(await response.json());
+}
+
+export async function commitDocument(repository: string, token: string, path: string, expectedHeadOid: string, document: ProseDocument, catalog?: ProseCatalog) {
   const bytes = encoder.encode(JSON.stringify(document, null, 2) + '\n');
+  const additions = [{ path, contents: base64(bytes) }];
+  if (catalog) additions.push({ path: catalogPath, contents: base64(encoder.encode(JSON.stringify(catalog, null, 2) + '\n')) });
   const response = await githubRequest('/graphql', token, {
     query: 'mutation Save($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }',
     variables: {
@@ -92,10 +111,11 @@ export async function commitDocument(repository: string, token: string, path: st
         branch: { repositoryNameWithOwner: repository, branchName: branch },
         expectedHeadOid,
         message: { headline: `Update ${path}` },
-        fileChanges: { additions: [{ path, contents: base64(bytes) }] },
+        fileChanges: { additions },
       },
     },
   });
+  if (response.status === 409) return null;
   if (!response.ok) throw new Error('GitHub commit request failed');
   const data = await response.json() as { data?: { createCommitOnBranch?: { commit?: { oid: string } } } };
   const commit = data.data?.createCommitOnBranch?.commit?.oid;

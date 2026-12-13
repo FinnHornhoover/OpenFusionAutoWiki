@@ -2,11 +2,13 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { useRouteMap } from '../data/routeMap';
+import { useRouteMapStatus } from '../data/routeMap';
 import { proseSectionDate, proseSectionEditor, sectionsForBuild, type PageProse, type ProseBlock, type ProseContributor, type ProseDocument, type ProseSection } from './document';
 
 import { PROSE_IMAGE_KEY, WIKI_ICON_KEY } from './images';
 import ProseImage from './ProseImage';
+import { canonicalProseType, canonicalTopicLink, isProseTopicType } from './proseTopics';
+import { invalidateProseTopics, useProseTopics } from '../data/useProseTopics';
 
 const ProseEditor = lazy(() => import('./ProseEditor'));
 
@@ -36,10 +38,21 @@ function EditIcon({ label = 'Edit prose', onClick }: { label?: string; onClick()
 }
 
 function WikiLink({ build, target, children }: { build?: string; target: string; children: React.ReactNode }) {
-  const match = /^([a-z-]+)\/(.+)$/.exec(target);
-  const routes = useRouteMap(build, match?.[1]);
-  const resolved = build && match && routes && Object.hasOwn(routes, match[2]) ? routes[match[2]] : undefined;
-  return match && resolved ? <Link to={`/${build}/${match[1]}/${resolved.canonical}`}>{children}</Link> : <>{children}</>;
+  const match = /^([a-z-]+)\/([^?#]+)(\?[^#]*)?(#.*)?$/.exec(target);
+  const route = match?.[2] ?? '';
+  const type = canonicalProseType(match?.[1] ?? '');
+  const routeStatus = useRouteMapStatus(type === 'topics' || !isProseTopicType(type) ? undefined : build, type);
+  const routes = routeStatus.map;
+  const topics = useProseTopics(build);
+  const resolved = build && routes && Object.hasOwn(routes, route) ? routes[route] : undefined;
+  const exists = !!resolved || topics.topics?.some(topic => topic.type === type && topic.route === route);
+  const missing = !!build && isProseTopicType(type) && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(route) && !topics.loading && !topics.error && topics.topics !== undefined && !exists && (type === 'topics' || routes !== null || routeStatus.missing);
+  const params = new URLSearchParams(match?.[3]);
+  if (missing) params.set('edit-prose', '1');
+  const search = params.size ? '?' + params : '';
+  const hash = match?.[4] ?? '';
+  return match && build ? <Link className={missing ? 'wiki-red-link' : undefined} title={missing ? 'Create this wiki page' : undefined}
+    to={`/${build}/${type}/${resolved?.canonical ?? route}${search}${hash}`}>{children}</Link> : <>{children}</>;
 }
 
 const sectionHeadings = ['h2', 'h3', 'h4', 'h5', 'h6'] as const;
@@ -89,7 +102,8 @@ function ProseMarkdown({ build, linkBuild = build, source, section, editor }: {
         blockquote: ({ children }) => <blockquote className="prose-quote">{children}</blockquote>,
         a: ({ href, children }) => {
           if (href?.startsWith(BUILD_LINK_PREFIX)) {
-            const path = href.slice(BUILD_LINK_PREFIX.length);
+            const path = canonicalTopicLink(href).slice(BUILD_LINK_PREFIX.length);
+            if (/^\/[a-z-]+\/[^/?#]+(?:\?[^#]*)?(?:#.*)?$/.test(path)) return <WikiLink build={linkBuild} target={path.slice(1)}>{children}</WikiLink>;
             return linkBuild && path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
               ? <Link to={`/${linkBuild}${path === '/' ? '' : path}`}>{children}</Link>
               : <>{children}</>;
@@ -194,12 +208,14 @@ export interface PlayerProseSlots {
   proseAction: ReactNode;
 }
 
-export default function PlayerProse({ build, type, route, name, entityId, children }: {
+export default function PlayerProse({ build, type, route, name, entityId, initialProse, onPageSave, children }: {
   build: string;
   type: string;
   route: string;
   name: string;
   entityId?: string;
+  initialProse?: PageProse;
+  onPageSave?(document: ProseDocument): void;
   children(slots: PlayerProseSlots): ReactNode;
 }) {
   const query = new URLSearchParams({ build, type, route }).toString();
@@ -223,6 +239,7 @@ export default function PlayerProse({ build, type, route, name, entityId, childr
   }, [location, navigate, query]);
 
   useEffect(() => {
+    if (initialProse) { setResult({ query, prose: initialProse }); return; }
     const controller = new AbortController();
     fetch(`/api/prose?${query}`, { signal: controller.signal })
       .then(async (response) => {
@@ -234,12 +251,12 @@ export default function PlayerProse({ build, type, route, name, entityId, childr
         // Generated entity content remains available if prose cannot load.
       });
     return () => controller.abort();
-  }, [query]);
+  }, [query, initialProse]);
 
   const prose = result?.query === query ? result.prose : undefined;
   const editable = prose?.scopes?.includes('general');
   const activeId = prose?.entityId ?? (prose?.scopes?.includes('specific') ? entityId : undefined);
-  const sections = prose && (editable || prose.general || prose.specific) ? (
+  const sections = prose && !prose.missing && (editable || prose.general || prose.specific) ? (
     <aside className="player-prose" aria-label="Player contributions">
       <ProsePreview document={prose.general ?? prose.specific ?? { version: 1, sections: [] }}
         additionalDocument={prose.general ? prose.specific : undefined} build={build} entityId={activeId} wikiImages={prose.wikiImages}
@@ -249,7 +266,7 @@ export default function PlayerProse({ build, type, route, name, entityId, childr
 
   return (
     <>
-      {children({ prose: sections, proseAction: null })}
+      {children({ prose: sections, proseAction: editable && prose?.missing ? <button type="button" className="prose-button" onClick={() => setEditing({ query })}>Create page</button> : null })}
       {editing?.query === query && editable && prose && (
         <Suspense fallback={<p>Loading editor…</p>}>
           <ProseEditor
@@ -260,7 +277,11 @@ export default function PlayerProse({ build, type, route, name, entityId, childr
             entityId={activeId}
             pageProse={prose}
             onClose={() => setEditing(undefined)}
-            onSave={(document: ProseDocument) => setResult({ query, prose: { ...prose, general: document } })}
+            onSave={(document: ProseDocument) => {
+              setResult({ query, prose: { ...prose, title: document.page?.title ?? prose.title, general: document, missing: false, creatable: false } });
+              invalidateProseTopics();
+              onPageSave?.(document);
+            }}
           />
         </Suspense>
       )}

@@ -4,6 +4,7 @@ import { useDocumentTitle } from '../data/useDocumentTitle';
 
 const ENTITY_TYPES = [
   { type: 'map', label: 'World Map' },
+  { type: 'topics', label: 'Topics' },
   { type: 'player-stats', label: 'Player Stats' },
   { type: 'combinations', label: 'Combinations' },
   { type: 'outfits', label: 'Outfit Picker' },

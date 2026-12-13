@@ -8,14 +8,18 @@ import ProseConflictResolver from './ProseConflictResolver';
 import ProseSourceEditor from './ProseSourceEditor';
 import { planProseMerge } from './proseMerge';
 import { readProseSource, sourceBuildContext, sourceBuildScopes, writeProseSource } from './proseSource';
+import { normalizeProseTitle } from './proseTopics';
 
 interface Snapshot {
   revision: string | null;
   document: ProseDocument;
+  path?: string;
 }
 
 interface Loaded extends Snapshot {
   path: string;
+  creating?: boolean;
+  title?: string;
   wikiImages?: PageProse['wikiImages'];
 }
 
@@ -31,7 +35,7 @@ interface Props {
 }
 
 const SOURCE_VERSION = 2;
-const SERVER_METADATA = new Set(['editedBy', 'editedByForAnyBuild', 'editedByByBuild', 'contributors', 'updatedAt', 'updatedAtForAnyBuild', 'updatedAtByBuild']);
+const SERVER_METADATA = new Set(['page', 'editedBy', 'editedByForAnyBuild', 'editedByByBuild', 'contributors', 'updatedAt', 'updatedAtForAnyBuild', 'updatedAtByBuild']);
 
 interface EditorSession {
   user: { id: number; login: string } | null;
@@ -44,6 +48,7 @@ interface StoredDraft {
   draft: ProseDocument;
   source?: string;
   sourceVersion?: number;
+  title?: string;
 }
 
 function draftKey(path: string, userId?: number) {
@@ -87,6 +92,8 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
   const [loaded, setLoaded] = useState<Loaded>();
   const [base, setBase] = useState<Snapshot>();
   const [source, setSource] = useState('');
+  const initialTitle = useRef(name);
+  const [creationTitle, setCreationTitle] = useState(name);
   const [metadata, setMetadata] = useState<ProseDocument>();
   const [draftIdentity] = useState(() => ({ id: crypto.randomUUID(), date: new Date().toISOString() }));
   const parsed = useMemo(() => metadata && readProseSource(source, metadata, draftIdentity.id, draftIdentity.date), [source, metadata, draftIdentity]);
@@ -107,9 +114,10 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
   const scopedBuilds = useMemo(() => [...new Set(sourceBuildScopes(source.split('\n')).flatMap((scope) => scope ?? []))], [source]);
   const selectedPreviewBuild = scopedBuilds.includes(previewBuild) ? previewBuild : '';
   const { manifest } = useManifest();
-  const endpoint = `/api/prose/editor?${query}`;
+  const endpoint = `/api/prose/editor?${query}&${new URLSearchParams({ title: initialTitle.current })}`;
+  const creating = !!loaded?.creating && base?.revision === null;
   const baseSource = base && writeProseSource(base.document);
-  const dirty = baseSource !== undefined && source !== baseSource;
+  const dirty = baseSource !== undefined && (source !== baseSource || (creating && creationTitle !== loaded?.title));
   const showingConflicts = !!latest && resolving && !parsed?.error;
   const signedOut = session?.user === null && !localPreview;
   const userId = session?.user?.id;
@@ -152,6 +160,7 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
       const previous = savedDraft ?? restore(legacyKey);
       if (!savedDraft && previous && storeDraft(key, previous)) removeDraft(legacyKey);
       setLoaded(current);
+      setCreationTitle(previous?.title ?? current.title ?? initialTitle.current);
       setBase(previous?.base ?? current);
       setMetadata(previous?.draft ?? current.document);
       setSource(previous?.sourceVersion === SOURCE_VERSION && previous.source !== undefined ? previous.source : writeProseSource(previous?.draft ?? current.document));
@@ -165,9 +174,9 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
 
   useEffect(() => {
     if (!storageKey || !base || !draft) return;
-    if (dirty) storeDraft(storageKey, { base, draft, source, sourceVersion: SOURCE_VERSION });
+    if (dirty) storeDraft(storageKey, { base, draft, source, sourceVersion: SOURCE_VERSION, title: creationTitle });
     else removeDraft(storageKey);
-  }, [storageKey, base, draft, dirty, source]);
+  }, [storageKey, base, draft, dirty, source, creationTitle]);
 
   useEffect(() => {
     if (signedOut) login.current?.focus({ preventScroll: true });
@@ -179,7 +188,9 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
     const controller = new AbortController();
     const timer = window.setInterval(() => {
       fetch(endpoint, { signal: controller.signal }).then(payload).then((current: Snapshot) => {
-        if (controller.signal.aborted || current.revision === revision) return;
+        if (controller.signal.aborted) return;
+        if (current.path) setLoaded(previous => previous && previous.path !== current.path ? { ...previous, path: current.path! } : previous);
+        if (current.revision === revision) return;
         setLatest(current);
         setResolving(true);
       }).catch(() => { /* Save checks the authoritative revision again. */ });
@@ -206,7 +217,7 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
         const url = localPreview ? `/api/prose?${query}` : endpoint;
         const current = await payload(await fetch(url, { cache: 'no-store' }));
         const document: ProseDocument = localPreview ? current.general ?? { version: 1, sections: [] } : current.document;
-        if (source !== writeProseSource(document)) prompt = 'Discard this draft?';
+        if (source !== writeProseSource(document) || (creating && current.creating && creationTitle !== (current.title ?? loaded.title))) prompt = 'Discard this draft?';
       } catch {
         prompt = 'Could not check the latest saved prose. Discard this draft anyway?';
       } finally {
@@ -268,15 +279,17 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Wiki-CSRF': session?.csrf ?? '' },
-        body: JSON.stringify({ revision: base.revision, document: draft }, (key, value) => SERVER_METADATA.has(key) ? undefined : value),
+        body: JSON.stringify({ revision: base.revision, document: draft, title: creating ? normalizeProseTitle(creationTitle) : undefined }, (key, value) => SERVER_METADATA.has(key) ? undefined : value),
       });
       const result = await payload(response);
       if (response.status === 409) {
+        if (result.path) setLoaded({ ...loaded, path: result.path });
         setLatest(result);
         setResolving(true);
         return;
       }
       setBase(result);
+      setLoaded({ ...loaded, path: result.path ?? loaded.path, creating: false, title: result.document.page?.title ?? loaded.title });
       setMetadata(result.document);
       setSource(writeProseSource(result.document));
       if (storageKey) removeDraft(storageKey);
@@ -292,7 +305,7 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
   async function logout() {
     if (busy || !session?.user || !session.csrf) return;
     const kept = !dirty || (storageKey && base && draft && storeDraft(storageKey, {
-      base, draft, source, sourceVersion: SOURCE_VERSION,
+      base, draft, source, sourceVersion: SOURCE_VERSION, title: creationTitle,
     }));
     const prompt = !dirty ? 'Log out of the wiki?' : kept
       ? 'Log out of the wiki? Your draft will be kept on this device.'
@@ -352,9 +365,9 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
       discard();
     }}>
       <header className="prose-editor-actions prose-editor-header">
-        <h2 id="prose-editor-title">Edit prose: {name}</h2>
+        <h2 id="prose-editor-title">{creating || (!loaded && pageProse.missing) ? 'Create page' : 'Edit prose'}: {name}</h2>
         <button className="prose-save-button" type="button" onClick={save}
-          disabled={localPreview || !draft || !!parsed?.error || !base || busy || !!latest}>
+          disabled={localPreview || !draft || !!parsed?.error || !base || busy || !!latest || (creating && !normalizeProseTitle(creationTitle))}>
           {latest ? 'Resolve conflicts' : saving ? 'Saving…' : 'Save'}
         </button>
         <button type="button" onClick={discard} disabled={busy}>{discarding ? 'Checking latest prose…' : 'Discard'}</button>
@@ -390,6 +403,7 @@ export default function ProseEditor({ build, query, sectionId, name, entityId, p
       {session?.user && !loaded && !error && <p role="status">Loading latest prose…</p>}
       {loaded && draft && (
         <>
+          {creating && <label className="prose-page-title">Page title<input value={creationTitle} maxLength={250} onChange={(event) => setCreationTitle(event.target.value)} disabled={busy} /></label>}
           {!showingConflicts && <p className="prose-scope-note">Content outside build-specific and ID-specific blocks applies to all builds and all IDs on this page.</p>}
           {latest && !showingConflicts && <p role="status">This document changed while you were editing.</p>}
           {merge ? (

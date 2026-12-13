@@ -3172,6 +3172,61 @@ details.dropdown > .dropdown-body {
   padding-block-end: var(--space-2);
 }
 
+.wiki-red-link,
+.wiki-red-link:visited {
+  color: #f19292;
+  text-decoration: underline dotted;
+  text-underline-offset: .16em;
+}
+
+.wiki-red-link:hover {
+  color: #ffc1c1;
+  text-decoration-style: solid;
+}
+
+.topics-create label {
+  display: grid;
+  gap: .4rem;
+}
+
+.topics-dialog {
+  width: min(34rem, calc(100% - 2rem));
+}
+
+.topics-edit-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.topics-create {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.topics-create input {
+  width: 100%;
+  min-width: 0;
+  padding: .5rem .65rem;
+  color: inherit;
+  background: #151515;
+  border: 1px solid var(--color-border);
+  border-radius: .3rem;
+  font: inherit;
+}
+
+.prose-editor .prose-page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+}
+
+.prose-editor .prose-page-title input {
+  flex: 1;
+  min-width: 12rem;
+}
+
 .prose-scope-note {
   margin: 0 0 var(--space-2);
   color: var(--color-text-muted);

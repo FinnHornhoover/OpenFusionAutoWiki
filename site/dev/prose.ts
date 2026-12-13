@@ -8,11 +8,15 @@ import {
   authError, authHeaders, expiresIn, mutationSession, randomToken, readSession, redirect,
   safeReturnTo, SESSION_COOKIE, SESSION_SECONDS, signCookie, type Session,
 } from '../functions/_shared/auth';
-import { pageMapping, segment } from '../functions/_shared/prose';
-import { readBytes, type ProseBucketEnv } from '../functions/_shared/prose-storage';
+import {
+  editorProseSnapshot, generalProsePath, hasPublishedTopicSections, missingProsePage, proseDocumentType, prosePageAddress, prosePageTarget, segment, topicProseDocument,
+} from '../functions/_shared/prose';
+import { readBytes, reserveMutation, type ProseBucketEnv } from '../functions/_shared/prose-storage';
+import { registerProseTopic, type ProseCatalog } from '../functions/_shared/prose-topics';
 import { validateDocument } from '../functions/_shared/prose-validation';
 import { onRequestGet as readImage } from '../functions/api/prose/images/[key]';
 import { onRequestPost as uploadImage } from '../functions/api/prose/images/index';
+import { proseTopicsResponse } from '../functions/api/prose/topics';
 import { PROSE_IMAGE_TYPES, WIKI_ICON_KEY } from '../src/content/images';
 import type { PageProse, ProseDocument, ProseScope } from '../src/content/document';
 
@@ -28,7 +32,7 @@ interface Snapshot {
 
 const empty: Snapshot = { revision: null, document: { version: 1, sections: [] } };
 const scopes = ['general', 'specific'] as const;
-const routes = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout', '/api/prose', '/api/prose/editor', '/api/prose/images']);
+const routes = new Set(['/api/auth/login', '/api/auth/session', '/api/auth/logout', '/api/prose', '/api/prose/editor', '/api/prose/images', '/api/prose/topics']);
 
 function hash(value: string | Uint8Array) {
   return createHash('sha1').update(value).digest('hex');
@@ -95,6 +99,8 @@ export default function localProse(): Plugin {
     configureServer(server) {
       const secret = randomToken();
       const bucket = memoryBucket();
+      let catalog: ProseCatalog = { version: 1, topics: {} };
+      const loadCatalog = async () => catalog;
       const documents = new Map<string, Snapshot>([['pages/npcs/general/buttercup.json', snapshot({
         version: 1,
         sections: [{
@@ -117,7 +123,7 @@ export default function localProse(): Plugin {
           return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': PROSE_IMAGE_TYPES[extension] } });
         }
         const match = /^\/data\/([a-z0-9_-]+)\/prose\/([a-z0-9_-]+)\.json$/i.exec(path);
-        const staticMap = /^\/(?:prose-topics\/[a-z0-9_-]+|data\/[a-z0-9_-]+\/routes\/[a-z0-9_-]+)\.json$/i.test(path);
+        const staticMap = path === '/builds.json' || /^\/(?:prose-topics\/[a-z0-9_-]+|data\/[a-z0-9_-]+\/(?:meta|routes\/[a-z0-9_-]+))\.json$/i.test(path);
         if (!match && !staticMap) return new Response(null, { status: 404 });
         const readOptional = (file: string) => readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error;
@@ -157,46 +163,51 @@ export default function localProse(): Plugin {
         if (path.startsWith('/api/prose/images/') && method === 'GET') {
           return readImage({ params: { key: path.slice('/api/prose/images/'.length) }, env });
         }
+        if (path === '/api/prose/topics' && method === 'GET') return proseTopicsResponse(request, env, loadCatalog);
         if (path !== '/api/prose' && path !== '/api/prose/editor') return authError('Method not allowed', 405);
         if (method !== 'GET' && (path !== '/api/prose/editor' || method !== 'POST')) return authError('Method not allowed', 405);
 
-        const build = url.searchParams.get('build') ?? '';
-        const type = url.searchParams.get('type') ?? '';
-        const route = url.searchParams.get('route') ?? '';
-        if (!segment.test(build) || !segment.test(type) || !route || route.length > 250) return authError('Invalid page address', 400);
-        const mapping = await pageMapping({ ASSETS: { fetch: readMapping } }, url, build, type, route);
-        if (!mapping) return path === '/api/prose' ? Response.json({}) : authError('This prose target is unavailable', 404);
+        const editing = path === '/api/prose/editor';
+        const session = editing ? await (method === 'GET' ? readSession(context) : mutationSession(context)) : null;
+        if (editing && !session) return method === 'GET'
+          ? authError('Sign in to edit prose', 401)
+          : authError('Sign in and retry the save from the wiki', 403);
+        const scope = url.searchParams.get('scope');
+        const address = (!editing || scope === null || scope === 'general') ? prosePageAddress(url) : undefined;
+        if (!address) return editing ? authError('This prose target is unavailable', 404) : authError('Invalid page address', 400);
+        const page = await prosePageTarget(env, url, address, loadCatalog);
+        if (!page) return editing ? authError('This prose target is unavailable', 404) : Response.json({});
+        const { mapping } = page;
+        const type = proseDocumentType(page);
 
-        const documentPath = (scope: ProseScope) => {
-          const key = mapping[scope];
-          return key && segment.test(key) ? 'pages/' + type + '/' + scope + '/' + key + '.json' : undefined;
-        };
-
-        if (path === '/api/prose') {
+        if (!editing) {
+          if (page.kind === 'missing') return Response.json(missingProsePage(page), { headers: authHeaders() });
           const available: ProseScope[] = [];
-          const prose: PageProse = { wikiImages: mapping.wikiImages, entityId: mapping.entityId, scopes: available };
+          const prose: PageProse = { wikiImages: mapping.wikiImages, entityId: mapping.entityId, scopes: available, title: mapping.title, proseOnly: mapping.proseOnly };
           for (const scope of scopes) {
-            const key = documentPath(scope);
-            if (!key) continue;
+            const key = mapping[scope];
+            if (!key || !segment.test(key)) continue;
             available.push(scope);
-            prose[scope] = documents.get(key)?.document;
+            prose[scope] = documents.get(`pages/${type}/${scope}/${key}.json`)?.document;
           }
+          if (mapping.proseOnly && !hasPublishedTopicSections(page, prose.general)) return Response.json({});
           return Response.json(prose, { headers: authHeaders() });
         }
 
-        const scope = url.searchParams.get('scope');
-        const key = scope === null || scope === 'general' ? documentPath('general') : undefined;
+        const key = generalProsePath(page);
         if (!key) return authError('This prose target is unavailable', 404);
         if (method === 'GET') {
-          if (!await readSession(context)) return authError('Sign in to edit prose', 401);
-          return Response.json({ ...(documents.get(key) ?? empty), path: key, wikiImages: mapping.wikiImages }, { headers: authHeaders() });
+          return Response.json(editorProseSnapshot(page, key, documents.get(key) ?? empty, url.searchParams.get('title')), { headers: authHeaders() });
         }
 
-        const session = await mutationSession(context);
-        if (!session) return authError('Sign in and retry the save from the wiki', 403);
+        if (!await reserveMutation(bucket, 'saves', session!.user.id)) {
+          const headers = authHeaders();
+          headers.set('Retry-After', String(60 - Math.floor(Date.now() / 1000) % 60));
+          return authError('Too many saves. Try again shortly.', 429, headers);
+        }
         const bytes = await readBytes(request, 64 * 1024);
         if (!bytes) return authError('The document is too large', 413);
-        let draft: { revision: string | null; document: unknown };
+        let draft: { revision: string | null; document: unknown; title?: unknown };
         try {
           draft = JSON.parse(new TextDecoder().decode(bytes));
           if (!draft || (draft.revision !== null && (typeof draft.revision !== 'string' || !/^[a-f0-9]{40}$/.test(draft.revision)))) throw new Error();
@@ -204,21 +215,27 @@ export default function localProse(): Plugin {
           return authError('Invalid save request', 400);
         }
         const current = documents.get(key) ?? empty;
-        if (current.revision !== draft.revision) return Response.json(current, { status: 409, headers: authHeaders() });
+        if (current.revision !== draft.revision) return Response.json({ ...current, path: key }, { status: 409, headers: authHeaders() });
         try {
-          const { document, uploads, unchanged } = validateDocument(draft.document, mapping, current.document, session.user);
-          if (unchanged) return Response.json(current, { headers: authHeaders() });
-          const images = await Promise.all([...uploads].map((key) => bucket.head(key)));
+          const wikiImages = mapping.wikiImages ?? current.document.page?.wikiImages;
+          const validated = validateDocument(draft.document, { ...mapping, wikiImages }, current.document, session!.user);
+          const document = topicProseDocument(page, validated.document, current.revision, draft.title ?? url.searchParams.get('title'));
+          if (document === current.document) return Response.json({ ...current, path: key }, { headers: authHeaders() });
+          const images = await Promise.all([...validated.uploads].map((key) => bucket.head(key)));
           if (images.some((image) => !image)) return authError('An uploaded image could not be found', 422);
           if (images.reduce((total, image) => total + (image?.size ?? 0), 0) > 8 * 1024 * 1024) {
             return authError('Uploaded images must total 8 MiB or less', 422);
           }
           if ((documents.get(key) ?? empty).revision !== current.revision) {
-            return Response.json(documents.get(key) ?? empty, { status: 409, headers: authHeaders() });
+            return Response.json({ ...(documents.get(key) ?? empty), path: key }, { status: 409, headers: authHeaders() });
           }
           const saved = snapshot(document);
+          const updatedCatalog = mapping.general
+            ? registerProseTopic(catalog, document.page, page.type, mapping.general, document)
+            : undefined;
           documents.set(key, saved);
-          return Response.json(saved, { headers: authHeaders() });
+          if (updatedCatalog) catalog = updatedCatalog;
+          return Response.json({ ...saved, path: key }, { headers: authHeaders() });
         } catch (error) {
           return authError(error instanceof Error ? error.message : 'Invalid document', 422);
         }
@@ -229,7 +246,7 @@ export default function localProse(): Plugin {
         const url = new URL(request.url, 'http://' + request.headers.host);
         if (!loopbackNames.has(url.hostname) || (!routes.has(url.pathname) && !url.pathname.startsWith('/api/prose/images/'))) return next();
         void handle(devRequest(url, request), url).then((result) => send(response, result)).catch(() => {
-          void send(response, authError('The local prose service could not complete the request', 500));
+          void send(response, authError('The local prose service could not complete the request', 503));
         });
       });
     },

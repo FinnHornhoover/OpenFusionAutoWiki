@@ -38,14 +38,29 @@ export interface ProseContributor {
 
 export interface ProseDocument {
   editedBy?: ProseContributor;
+  updatedAt?: string;
   contributors?: ProseContributor[];
   version: 1;
   sections: ProseSection[];
+  page?: ProseTopic;
+}
+
+export interface ProseTopic {
+  title: string;
+  type: string;
+  route: string;
+  availability: 'all-builds' | 'matched-builds';
+  matchedBuilds?: string[];
+  wikiImages?: Record<string, string>;
 }
 
 export type ProseScope = 'general' | 'specific';
 
 export interface PageProse {
+  missing?: boolean;
+  creatable?: boolean;
+  title?: string;
+  proseOnly?: boolean;
   entityId?: string;
   scopes?: ProseScope[];
   general?: ProseDocument;

@@ -43,7 +43,7 @@ export async function loadRouteMap(slug: string, type: string): Promise<RouteMap
   if (!p) {
     p = fetch(`/data/${slug}/routes/${type}.json`)
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
         return r.json();
       })
       .then((obj: RouteMap) => {
@@ -63,12 +63,12 @@ export function canonicalRoute(map: RouteMap | null, id: number | string): strin
   return target?.kind === 'entity' ? target.canonical : String(id);
 }
 
-export function useRouteMap(slug: string | undefined, type: string | undefined): RouteMap | null {
+export function useRouteMapStatus(slug: string | undefined, type: string | undefined) {
   const key = slug && type ? keyFor(slug, type) : '';
-  const [state, setState] = useState<{ key: string; map: RouteMap | null }>(() => ({ key, map: null }));
+  const [state, setState] = useState<{ key: string; map: RouteMap | null; missing: boolean }>(() => ({ key, map: null, missing: false }));
 
   if (state.key !== key) {
-    setState({ key, map: null });
+    setState({ key, map: null, missing: false });
   }
 
   useEffect(() => {
@@ -76,10 +76,11 @@ export function useRouteMap(slug: string | undefined, type: string | undefined):
     let alive = true;
     loadRouteMap(slug, type).then(
       (map) => {
-        if (alive) setState({ key: keyFor(slug, type), map });
+        if (alive) setState({ key: keyFor(slug, type), map, missing: false });
       },
-      () => {
-        if (alive) setState({ key: keyFor(slug, type), map: null });
+      (error: unknown) => {
+        const missing = error instanceof Error && 'status' in error && error.status === 404;
+        if (alive) setState({ key: keyFor(slug, type), map: null, missing });
       },
     );
     return () => {
@@ -87,5 +88,9 @@ export function useRouteMap(slug: string | undefined, type: string | undefined):
     };
   }, [key, slug, type]);
 
-  return state.map;
+  return state.key === key ? state : { key, map: null, missing: false };
+}
+
+export function useRouteMap(slug: string | undefined, type: string | undefined): RouteMap | null {
+  return useRouteMapStatus(slug, type).map;
 }

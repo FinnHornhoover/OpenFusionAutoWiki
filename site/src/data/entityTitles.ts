@@ -1,5 +1,6 @@
 /** Category names shared by listing headings and individual page titles. */
 export const ENTITY_TITLES: Record<string, string> = {
+  'topics': 'Topics',
   missions: 'Missions',
   npcs: 'NPCs',
   monsters: 'Monsters',

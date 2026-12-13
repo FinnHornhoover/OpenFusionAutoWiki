@@ -1,6 +1,8 @@
 import { loadRouteMap } from './routeMap';
 import { chunkFor } from './useEntity';
 import type { BuildMeta } from './types';
+import { sectionsForBuild, type PageProse } from '../content/document';
+import { canonicalProseType } from '../content/proseTopics';
 
 const metaCache = new Map<string, Promise<BuildMeta>>();
 const existenceCache = new Map<string, Promise<boolean>>();
@@ -47,19 +49,32 @@ async function resolveEntitySuffix(build: string, type: string, id: string): Pro
 
 async function resolveSuffix(build: string, suffix: string[]): Promise<string[] | null> {
   if (suffix.length === 0) return [];
+  if (suffix[0] === 'topics' && suffix.length === 1) return suffix;
   if (suffix[0] === 'map' || suffix[0] === 'outfits') return suffix.length === 1 ? suffix : null;
 
   const meta = await loadMeta(build);
   const type = suffix[0];
+  if (suffix.length === 2) {
+    const entity = meta.builtTypes.includes(type) ? await resolveEntitySuffix(build, type, suffix[1]) : null;
+    if (entity) return entity;
+    try {
+      const response = await fetch('/api/prose?' + new URLSearchParams({ build, type, route: suffix[1] }));
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+        const prose: PageProse = await response.json();
+        if (prose.proseOnly && prose.general && sectionsForBuild(prose.general.sections, build).length) return suffix;
+      }
+    } catch { /* Preserve the existing listing/home fallback when prose cannot load. */ }
+    return null;
+  }
   if (!meta.builtTypes.includes(type)) return null;
   if (suffix.length === 1) return suffix;
-  if (suffix.length === 2) return resolveEntitySuffix(build, type, suffix[1]);
   return null;
 }
 
 export async function resolveBuildSwitchPath(build: string, pathname: string): Promise<string> {
   const segments = pathname.split('/').filter(Boolean);
   const suffix = segments.slice(1);
+  if (suffix[0]) suffix[0] = canonicalProseType(suffix[0]);
   for (let length = suffix.length; length >= 0; length -= 1) {
     const candidate = suffix.slice(0, length);
     const resolved = await resolveSuffix(build, candidate);

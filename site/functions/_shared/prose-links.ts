@@ -1,4 +1,5 @@
 import { GFM, parser } from '@lezer/markdown';
+import { canonicalProseType, canonicalTopicLink } from '../../src/content/proseTopics';
 
 const markdown = parser.configure(GFM);
 
@@ -13,7 +14,8 @@ function buildRelative(destination: string) {
   const segments = parts.filter(Boolean);
   // A build landing page names that build, rather than a topic within the viewer's build.
   if (!segments.length) return undefined;
-  if (segments.length >= 2 && /(?:^|-)\d+$/.test(decodeRoute(segments.at(-1)!))) return undefined;
+  if (canonicalProseType(segments[0]) !== 'topics' && segments.length >= 2 && /(?:^|-)\d+$/.test(decodeRoute(segments.at(-1)!))) return undefined;
+  parts[0] = canonicalProseType(parts[0]);
   return 'wiki-build:/' + parts.join('/') + url.search + url.hash;
 }
 
@@ -32,7 +34,8 @@ export function optimizeWikiLinks(source: string) {
       const raw = source.slice(node.from, node.to);
       const angled = raw.startsWith('<') && raw.endsWith('>');
       const label = angled ? raw.slice(1, -1) : raw;
-      const destination = buildRelative(label.startsWith('www.fusionfall.wiki/') ? 'https://' + label : label);
+      const renamed = canonicalTopicLink(label);
+      const destination = renamed !== label ? renamed : buildRelative(label.startsWith('www.fusionfall.wiki/') ? 'https://' + label : label);
       if (!destination) return;
 
       if (parent.name === 'Link' || parent.name === 'LinkReference') {

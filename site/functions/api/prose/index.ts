@@ -1,7 +1,7 @@
 import type { PageProse, ProseDocument } from '../../../src/content/document';
 
-import { proseReadToken, publishedProseIndex, type PublishedProseEnv } from '../../_shared/published-prose';
-import { pageMapping, segment, validRepository } from '../../_shared/prose';
+import { proseReadToken, publishedProseCatalog, publishedProseIndex, type PublishedProseEnv } from '../../_shared/published-prose';
+import { hasPublishedTopicSections, missingProsePage, proseDocumentType, prosePageAddress, prosePageTarget, segment, validRepository } from '../../_shared/prose';
 
 async function readDocument(repository: string, path: string | undefined, token?: string) {
   if (!path) return undefined;
@@ -25,41 +25,44 @@ async function readDocument(repository: string, path: string | undefined, token?
 
 export async function onRequestGet({ request, env }: { request: Request; env: PublishedProseEnv }) {
   const url = new URL(request.url);
-  const build = url.searchParams.get('build') ?? '';
-  const type = url.searchParams.get('type') ?? '';
-  const route = url.searchParams.get('route') ?? '';
-  if (!segment.test(build) || !segment.test(type) || !route || route.length > 250) {
-    return Response.json({ error: 'Invalid page address' }, { status: 400 });
-  }
-  if (!env.PROSE_REPOSITORY) return Response.json({});
-  if (!validRepository(env.PROSE_REPOSITORY)) {
+  const address = prosePageAddress(url);
+  if (!address) return Response.json({ error: 'Invalid page address' }, { status: 400 });
+  const repository = env.PROSE_REPOSITORY;
+  if (!repository) return Response.json({});
+  if (!validRepository(repository)) {
     return Response.json({ error: 'Invalid repository configuration' }, { status: 503 });
   }
 
   try {
-    const mapping = await pageMapping(env, url, build, type, route);
-    if (!mapping) return Response.json({});
+    let token: ReturnType<typeof proseReadToken> | undefined;
+    const readToken = () => token ??= proseReadToken(env, repository);
+    const page = await prosePageTarget(env, url, address, async () => publishedProseCatalog(repository, await readToken()));
+    if (!page) return Response.json({});
+    if (page.kind === 'missing') return Response.json(missingProsePage(page), { headers: { 'Cache-Control': 'no-store' } });
+    const { mapping } = page;
+    const type = proseDocumentType(page);
     const { general, specific, wikiImages, entityId } = mapping;
     const scopes: NonNullable<PageProse['scopes']> = [];
     const generalPath = general && segment.test(general) ? `pages/${type}/general/${general}.json` : undefined;
     const specificPath = specific && segment.test(specific) ? `pages/${type}/specific/${specific}.json` : undefined;
     if (generalPath) scopes.push('general');
     if (specificPath) scopes.push('specific');
-    const availability = { wikiImages, entityId, scopes };
-    const repository = env.PROSE_REPOSITORY;
-    const token = await proseReadToken(env, repository);
-    const index = await publishedProseIndex(repository, token);
+    const availability = { wikiImages, entityId, scopes, title: mapping.title, proseOnly: mapping.proseOnly };
+    const readAccess = await readToken();
+    const index = await publishedProseIndex(repository, readAccess);
     const published = (path?: string) => path && (!index?.complete || index.paths.has(path)) ? path : undefined;
     try {
       const [generalDocument, specificDocument] = await Promise.all([
-        readDocument(repository, published(generalPath), token),
-        readDocument(repository, published(specificPath), token),
+        readDocument(repository, published(generalPath), readAccess),
+        readDocument(repository, published(specificPath), readAccess),
       ]);
+      if (mapping.proseOnly && !hasPublishedTopicSections(page, generalDocument)) return Response.json({});
       return Response.json(
         { ...availability, general: generalDocument, specific: specificDocument } satisfies PageProse,
         { headers: { 'Cache-Control': 'public, max-age=0, s-maxage=15' } },
       );
-    } catch {
+    } catch (error) {
+      if (mapping.proseOnly) throw error;
       return Response.json(availability, { headers: { 'Cache-Control': 'no-store' } });
     }
   } catch {

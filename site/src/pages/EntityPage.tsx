@@ -24,6 +24,7 @@ import MonsterTemplate from '../templates/Monster.mdx';
 import NanoTemplate from '../templates/Nano.mdx';
 import NPCTemplate from '../templates/NPC.mdx';
 import NPCAmbiguityTemplate from '../templates/NPCAmbiguity.mdx';
+import ProseOnlyPage from './ProseOnlyPage';
 
 function RouteAmbiguityPage({ build, buildLabel, type, title, matches, prose, proseAction }: PlayerProseSlots & {
   build: string;
@@ -92,6 +93,7 @@ export default function EntityPage() {
   }, [build, canonical, id, navigate, type]);
 
   if (!supported) {
+    if (build && type && id) return <ProseOnlyPage build={build} type={type} route={id} buildLabel={buildLabel ?? build} />;
     return (
       <section>
         <h1>{type}/{id}</h1>
@@ -117,6 +119,7 @@ export default function EntityPage() {
     return showSkeleton ? <EntityPageSkeleton /> : null;
   }
   if ((notFound || !entity) && !ambiguity) {
+    if (build && type && id) return <ProseOnlyPage build={build} type={type} route={id} buildLabel={buildLabel ?? build} />;
     return (
       <section>
         <h1>Not found</h1>
