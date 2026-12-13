@@ -151,6 +151,18 @@ export function repairWrenchAlpha(dressing: Dressing): void {
   };
 }
 
+export function repairCharacterLayers(dressing: Dressing): void {
+  for (const mesh of dressing.meshes) {
+    const info = mesh.userData.ffInfo;
+    const texture = mesh.userData.ffExtras?.textures?._MainTex?.texture;
+    if (info?.family !== 'normal' || info.blend !== 'alpha' || !/^jelly(?:\.dds)?$/i.test(texture ?? '')) continue;
+    // A jelly shell writes depth despite its translucency. Draw it after
+    // the toon body (0) and face decals (1), so camera-dependent sorting
+    // cannot let the shell hide them and expose only the black outline.
+    mesh.renderOrder = Math.max(mesh.renderOrder, 2);
+  }
+}
+
 export function dressEffectAlpha(dressing: Dressing, preserveAlpha = false): void {
   const repair = (materials: THREE.Material[]): void => {
     for (const material of materials) {

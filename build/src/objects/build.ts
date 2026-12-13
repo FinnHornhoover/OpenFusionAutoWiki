@@ -161,10 +161,7 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
             if (variant.shape !== undefined) names.push('shape', 'shape_Add');
             pool.stageAnimations(pack, part.model, names);
           } else if (part.mode === 'attached') {
-            const clips = pack.animationClips(part.model).filter((clip) => clip.duration > 0);
-            part.autoAnimation = part.mount === 'vehicle' ? pack.automaticAnimation(part.model)
-              : clips.find((clip) => clip.name === 'nif-default')?.name ?? clips.map((clip) => clip.name).sort()[0] ?? null;
-            if (part.autoAnimation) pool.stageAnimations(pack, part.model, [part.autoAnimation]);
+            pool.stageAttachmentAnimation(pack, part);
           }
           if (part.primary) pool.add(pack, part.primary);
           if (part.secondary) pool.add(pack, part.secondary);

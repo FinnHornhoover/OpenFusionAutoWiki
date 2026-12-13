@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
+import type { ModelPart } from '../../../shared/objects.js';
 import { Pack } from './pack.js';
 
 export interface PoolEntry {
@@ -65,6 +66,13 @@ export class AssetPool {
       const uri = this.clips.get(model)?.[name];
       if (uri) this.add(pack, posix.join(posix.dirname(model), uri));
     }
+  }
+
+  stageAttachmentAnimation(pack: Pack, part: ModelPart): void {
+    // AttachGO lets the prefab's Animation play its default clip. Toxic
+    // Spawns needs stand1's bone transforms, not just nif-default's UV track.
+    part.autoAnimation = pack.automaticAnimation(part.model);
+    if (part.autoAnimation) this.stageAnimations(pack, part.model, [part.autoAnimation]);
   }
 
   save(path: string): void {

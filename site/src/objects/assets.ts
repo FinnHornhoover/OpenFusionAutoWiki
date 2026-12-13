@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { dress, type Dressing } from 'ff-three/materials';
 import type { Color, ModelPart, PreviewVariant } from '../../../shared/objects';
-import { dressEffectAlpha, dressFusionMatter, repairWrenchAlpha } from './materials';
+import { dressEffectAlpha, dressFusionMatter, repairCharacterLayers, repairWrenchAlpha } from './materials';
 import { dressVfx } from './effect-material';
 
 export interface NodeDef {
@@ -156,6 +156,7 @@ export async function dressModel(model: LoadedModel, part: ModelPart, variant: P
   repairWrenchAlpha(model.dressing);
   await dressVfx(model.dressing, model.gltf.parser, env);
   dressEffectAlpha(model.dressing, preserveAlpha);
+  repairCharacterLayers(model.dressing);
   for (const mesh of model.dressing.meshes) {
     for (const child of mesh.children) {
       if (child instanceof THREE.Mesh && child.material instanceof THREE.ShaderMaterial && child.material.name === 'ff:outline') {
