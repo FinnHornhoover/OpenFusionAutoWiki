@@ -4,6 +4,26 @@ export interface PlannerSelection { area: string; indices: number[]; anchor: num
 export interface StagingLane { id: string; name: string; indices: number[] }
 export interface PlannerPoint { x: number; y: number }
 
+// OpenFusion EQUIP_SLOT_* order; active booster effects are not worn-item slots.
+export const plannerWornSlots = [
+  { name: 'Weapon 1', typeId: 0 },
+  { name: 'Shirt', typeId: 1 },
+  { name: 'Pants', typeId: 2 },
+  { name: 'Shoes', typeId: 3 },
+  { name: 'Hat', typeId: 4 },
+  { name: 'Glasses', typeId: 5 },
+  { name: 'Back', typeId: 6 },
+  { name: 'Weapon 2', typeId: 0 },
+  { name: 'Vehicle', typeId: 10 },
+] as const;
+
+// Keep saved/CSV slot IDs stable while arranging the worn column for display.
+export const plannerWornOrder: readonly number[] = [4, 5, 6, 1, 2, 3, 0, 7, 8];
+
+function fitsWornSlot(index: number, id: string): boolean {
+  return plannerWornSlots[index]?.typeId === Number(id.split('-')[0]);
+}
+
 export function plannerStagingLanes(staging: readonly string[], items: ReadonlyMap<string, { typeId: number }>): StagingLane[] {
   const types = [
     { id: 'shirts', name: 'Shirts', type: 1 },
@@ -59,6 +79,7 @@ export function plannerContainers(build: string): PlannerContainer[] {
   const bankSize = build === 'retrobution' || (date && date >= '20100728') ? 200 : 119;
   return [
     { id: 'inventory', name: 'Inventory', columns: 5, size: 50 },
+    { id: 'equipment', name: 'Worn', columns: 1, size: plannerWornSlots.length },
     { id: 'bank', name: 'Bank', columns: 6, size: bankSize },
     ...(build === 'retrobution' ? ['Gold', 'Sapphire', 'Emerald', 'Ruby'].map((name) => ({
       id: name.toLowerCase(), name: `${name} Bank`, columns: 6, size: 200,
@@ -79,7 +100,7 @@ export function restorePlan(value: unknown, containers: PlannerContainer[]): Pla
     staging: Array.isArray(saved.staging) ? saved.staging.filter(itemId) : [],
     slots: Object.fromEntries(containers.map((c) => [c.id, empty.slots[c.id].map((_, i) => {
       const id = saved.slots?.[c.id]?.[i];
-      return itemId(id) ? id : null;
+      return itemId(id) && (c.id !== 'equipment' || fitsWornSlot(i, id)) ? id : null;
     })])),
   };
 }
@@ -106,9 +127,11 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
   const destination = containers.find((c) => c.id === target)!;
   const origin = containers.find((c) => c.id === selection.area);
   const anchor = indices.includes(selection.anchor) ? selection.anchor : indices[0];
-  const pointFor = (i: number): PlannerPoint | undefined => origin
-    ? { x: i % origin.columns, y: Math.floor(i / origin.columns) }
-    : stagingPositions ? stagingPositions.get(i) : { x: indices.indexOf(i), y: 0 };
+  const pointFor = (i: number): PlannerPoint | undefined => {
+    if (origin?.id === 'equipment') return { x: 0, y: plannerWornOrder.indexOf(i) };
+    if (origin) return { x: i % origin.columns, y: Math.floor(i / origin.columns) };
+    return stagingPositions ? stagingPositions.get(i) : { x: indices.indexOf(i), y: 0 };
+  };
   const anchorPoint = pointFor(anchor);
   if (!anchorPoint) return null;
   if (!origin && stagingPositions && indices.some((i) => !stagingPositions.has(i))) return null;
@@ -116,10 +139,12 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     const point = pointFor(i);
     if (!point) return -1;
     const col = index % destination.columns + point.x - anchorPoint.x;
-    const row = Math.floor(index / destination.columns) + point.y - anchorPoint.y;
-    return col < 0 || col >= destination.columns || row < 0 ? -1 : row * destination.columns + col;
+    const row = (target === 'equipment' ? plannerWornOrder.indexOf(index) : Math.floor(index / destination.columns)) + point.y - anchorPoint.y;
+    if (col < 0 || col >= destination.columns || row < 0) return -1;
+    return target === 'equipment' ? plannerWornOrder[row] ?? -1 : row * destination.columns + col;
   });
-  const fitted = indices.map((from, i) => ({ from, to: positions[i] })).filter(({ to }) => to >= 0 && to < destination.size);
+  const fitted = indices.map((from, i) => ({ from, to: positions[i] })).filter(({ from, to }) =>
+    to >= 0 && to < destination.size && (target !== 'equipment' || fitsWornSlot(to, source[from]!)));
   if (!fitted.length || new Set(fitted.map(({ to }) => to)).size !== fitted.length) return null;
   const slots = { ...state.slots, [target]: [...state.slots[target]] };
   if (origin) {
@@ -131,6 +156,8 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     displaced.forEach((id, i) => { slots[origin.id][vacancies[i]] = id; });
   }
   fitted.forEach(({ from, to }) => { slots[target][to] = source[from]; });
+  // A swap out of a worn slot must not leave an incompatible displaced item in it.
+  if (origin?.id === 'equipment' && slots.equipment.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
   return { ...state, slots };
 }
 
@@ -204,7 +231,7 @@ export function importPlanCsv(text: string, containers: PlannerContainer[], buil
     if (cell('build') !== build) fail(`Build must be ${build}.`);
     const name = cell('container').toLowerCase();
     const container = byName.get(name);
-    if (!container && name !== 'staging') fail('Unknown inventory or bank.');
+    if (!container && name !== 'staging') fail('Unknown inventory, worn items, or bank.');
     const slot = Number(cell('slot'));
     if (!/^\d+$/.test(cell('slot')) || !Number.isSafeInteger(slot) || slot < 1 || (container && slot > container.size)) {
       fail('Slot is outside the container capacity.');
@@ -214,6 +241,7 @@ export function importPlanCsv(text: string, containers: PlannerContainer[], buil
     seen.add(key);
     const id = cell('item id');
     if (id && (!/^\d+-\d+$/.test(id) || !items.has(id))) fail(`Unknown item ID: ${id}.`);
+    if (id && container?.id === 'equipment' && !fitsWornSlot(slot - 1, id)) fail(`Item does not fit the ${plannerWornSlots[slot - 1].name} slot.`);
     if (container) next.slots[container.id][slot - 1] = id || null;
     else if (id) staging.set(slot, id);
   });

@@ -7,7 +7,7 @@ import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
-import { emptyPlan, importPlanCsv, placeSelection, planCsv, plannerContainers, plannerStagingLanes, plannerStagingPositions, removeSelection, restorePlan, samePlannerState, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { emptyPlan, importPlanCsv, placeSelection, planCsv, plannerContainers, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import './InventoryPlanner.css';
 
 const describeItem = (item: ItemIndexEntry): string => `${item.displayType ?? item.type} Lv ${item.requiredLevel} ${item.rarity} ${item.gender}${item.obtainable ? '' : ' Unobtainable'} ${item.id}`;
@@ -61,6 +61,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   });
   const plan = history.present;
   const [importing, setImporting] = useState(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const headerContentId = useId();
   const [stagingLayout, setStagingLayout] = useState<'horizontal' | 'vertical'>(() => {
     try { return localStorage.getItem('inventory-planner:staging-layout') === 'horizontal' ? 'horizontal' : 'vertical'; }
     catch { return 'vertical'; }
@@ -132,12 +134,29 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current!, planner = toolbar.parentElement!;
-    const update = () => planner.style.setProperty('--planner-scroll-offset', `${toolbar.offsetHeight + parseFloat(getComputedStyle(toolbar).top) + 8}px`);
+    let besideGrids = false, scrollFrame: number | null = null;
+    const update = () => {
+      besideGrids = getComputedStyle(planner).display === 'grid';
+      const stickyTop = parseFloat(getComputedStyle(toolbar).top);
+      if (besideGrids) {
+        const top = Math.max(stickyTop, toolbar.getBoundingClientRect().top);
+        toolbar.style.setProperty('--planner-available-height', `${Math.max(0, window.innerHeight - top - 12)}px`);
+      } else toolbar.style.removeProperty('--planner-available-height');
+      planner.style.setProperty('--planner-scroll-offset', `${(besideGrids ? 0 : toolbar.offsetHeight) + stickyTop + 8}px`);
+    };
+    const onScroll = () => {
+      if (!besideGrids || scrollFrame !== null) return;
+      scrollFrame = requestAnimationFrame(() => { scrollFrame = null; update(); });
+    };
     const observer = new ResizeObserver(update);
     observer.observe(toolbar);
     window.addEventListener('resize', update);
+    window.addEventListener('scroll', onScroll, { passive: true });
     update();
-    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
+    return () => {
+      observer.disconnect(); window.removeEventListener('resize', update); window.removeEventListener('scroll', onScroll);
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -218,7 +237,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function add(ids: string[]) {
     if (!ids.length) { setMessage(''); return; }
     // Resolve against the latest state when a full set finishes loading.
-    setHistory((h) => ({ past: [...h.past.slice(-49), h.present], present: { ...h.present, staging: [...ids, ...h.present.staging] }, future: [] }));
+    setHistory((h) => ({ past: [...h.past.slice(-49), h.present], present: { ...h.present, staging: [...h.present.staging, ...ids] }, future: [] }));
     setSelection(null); setMessage('');
   }
 
@@ -318,6 +337,11 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function allowDrop(event: DragEvent, area: string, index?: number) {
     if (!dragging) return;
     event.preventDefault(); event.stopPropagation();
+    if (index !== undefined && !area.startsWith('trash:') && area !== 'staging'
+      && (area === 'equipment' || dragging.area === 'equipment')
+      && !placeSelection(plan, dragging, area, index, containers, stagingPositions)) {
+      event.dataTransfer.dropEffect = 'none'; setHover(null); return;
+    }
     event.dataTransfer.dropEffect = area === 'staging' && dragging.area !== 'staging' ? 'none' : !area.startsWith('trash:') && area !== 'staging' && dragging.area === 'staging' ? 'copy' : 'move';
     setHover(index === undefined ? area : `${area}:${index}`);
   }
@@ -456,7 +480,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function slot(area: string, id: string | null, index: number) {
     const item = id ? itemMap.get(id) : undefined;
     const selected = selection?.area === area && selection.indices.includes(index);
-    const label = area === 'staging' ? `Staging item ${index + 1}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
+    const worn = area === 'equipment' ? plannerWornSlots[index] : undefined;
+    const label = area === 'staging' ? `Staging item ${index + 1}` : worn ? `Worn ${worn.name}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
     return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${area}:${index}` ? ' is-drop-target' : ''}`}
       data-index={index} data-filled={Boolean(id)} aria-label={`${label}: ${id ? item?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
       title={item ? itemHover(item) : id ?? `${label} Empty`}
@@ -468,8 +493,9 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       onDrop={(event) => area === 'staging' ? rejectStagingDrop(event) : drop(event, area, index)}
       onClick={() => pick(area, index)}>
       {id && (item ? <Icon src={item.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
+      {worn && !id && <span className="planner-worn-label">{worn.name}</span>}
       {area === 'staging' && id && <span className="planner-staging-grip" data-staging-grip draggable aria-hidden="true" />}
-      {area !== 'staging' && <span className="planner-slot-number" aria-hidden="true">{index + 1}</span>}
+      {area !== 'staging' && !worn && <span className="planner-slot-number" aria-hidden="true">{index + 1}</span>}
     </button>;
   }
 
@@ -478,6 +504,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     onPointerMove: moveMarquee, onPointerUp: endMarquee,
     onPointerCancel: () => { marqueeRef.current = null; setMarquee(null); },
   });
+
+  function storageGrid(container: PlannerContainer) {
+    const kind = container.id === 'equipment' ? 'worn' : container.id === 'inventory' ? 'inventory' : 'bank';
+    const indices = container.id === 'equipment' ? plannerWornOrder : plan.slots[container.id].map((_, index) => index);
+    return <div className={`planner-grid planner-${kind}-grid`} style={{ gridTemplateColumns: `repeat(${container.columns}, var(--planner-slot-size))` }}
+      role="group" aria-label={`${container.name} slots`} {...gridHandlers(container.id)}>
+      {indices.map((index) => slot(container.id, plan.slots[container.id][index], index))}
+      {selectionBox(container.id)}
+    </div>;
+  }
 
   function exportCsv() {
     const url = URL.createObjectURL(new Blob([planCsv(plan, containers, build, itemMap)], { type: 'text/csv;charset=utf-8;' }));
@@ -502,20 +538,31 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     if (event.key === 'Escape') { setSelection(null); setMessage(''); }
     if ((event.key === 'Delete' || event.key === 'Backspace') && selection) { event.preventDefault(); remove(selection); }
   }}>
-    <header className="planner-toolbar" ref={toolbarRef}>
-      <div className="planner-actions" role="group" aria-label="Planner actions">
-        <button type="button" className="planner-history-button" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={undo}>
+    <header className="planner-toolbar" ref={toolbarRef} data-collapsed={headerCollapsed}>
+      <div className="planner-header-controls">
+        <div className="planner-actions" role="group" aria-label="Planner actions">
+          <button type="button" className="planner-history-button" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={undo}>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m9 5-5 5 5 5M4 10h9a6 6 0 0 1 6 6v3" />
+            </svg>
+          </button>
+          <button type="button" className="planner-history-button" aria-label="Redo" title="Redo" disabled={!canRedo} onClick={redo}>
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m15 5 5 5-5 5M20 10h-9a6 6 0 0 0-6 6v3" />
+            </svg>
+          </button>
+          <div className="planner-csv-actions">
+            <button type="button" className="planner-import" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? 'Importing…' : 'Import CSV'}</button>
+            <button type="button" className="planner-export" onClick={exportCsv}>Export CSV</button>
+          </div>
+        </div>
+        <button type="button" className="planner-header-toggle" aria-expanded={!headerCollapsed} aria-controls={headerContentId}
+          aria-label={headerCollapsed ? 'Show planner header' : 'Hide planner header'} title={headerCollapsed ? 'Show planner header' : 'Hide planner header'}
+          onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}>
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m9 5-5 5 5 5M4 10h9a6 6 0 0 1 6 6v3" />
+            <path d={headerCollapsed ? 'm6 6 6 6 6-6M6 12l6 6 6-6' : 'm6 12 6-6 6 6M6 18l6-6 6 6'} />
           </svg>
         </button>
-        <button type="button" className="planner-history-button" aria-label="Redo" title="Redo" disabled={!canRedo} onClick={redo}>
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m15 5 5 5-5 5M20 10h-9a6 6 0 0 0-6 6v3" />
-          </svg>
-        </button>
-        <button type="button" className="planner-import" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? 'Importing…' : 'Import CSV'}</button>
-        <button type="button" className="planner-export" onClick={exportCsv}>Export CSV</button>
       </div>
       <input ref={importInput} type="file" accept=".csv,text/csv" aria-label="Import inventory CSV" hidden onChange={(event) => {
         const file = event.currentTarget.files?.[0];
@@ -524,96 +571,101 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       }} />
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
-      <div className="planner-search-row">
-        <ItemSearch label="Planner item or set" placeholder="Search items or sets…" noMatchesText="No matching items or sets."
-          items={searchChoices} describe={describeChoice} clearOnSelect onSelect={(choice) => {
-            if (choice.kind === 'item') add([choice.item.id]);
-            else void addSet(choice.set);
-          }} />
-      </div>
-      {setsError && <p role="alert">Could not load item sets.</p>}
-      <section className="planner-panel" aria-labelledby="planner-staging-title">
-        <div className="planner-panel-heading">
-          <h2 id="planner-staging-title">Staging</h2>
-          <div className="planner-panel-tools">
-            <span className="muted">{plan.staging.length}</span>
-            <button type="button" className="planner-layout-button" aria-label={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
-              title={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
-              onClick={() => { setStagingLayout((layout) => layout === 'vertical' ? 'horizontal' : 'vertical'); setMarquee(null); marqueeRef.current = null; }}>
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                {stagingLayout === 'vertical'
-                  ? <><rect x="3" y="3" width="18" height="4" rx="1" /><rect x="3" y="10" width="18" height="4" rx="1" /><rect x="3" y="17" width="18" height="4" rx="1" /></>
-                  : <><rect x="3" y="3" width="4" height="18" rx="1" /><rect x="10" y="3" width="4" height="18" rx="1" /><rect x="17" y="3" width="4" height="18" rx="1" /></>}
-              </svg>
-            </button>
-            <button type="button" className="planner-selection-button" disabled={!plan.staging.length} aria-pressed={allStagingSelected}
-              aria-label={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
-              title={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
-              onClick={() => {
-                setSelection(allStagingSelected ? null : { area: 'staging', indices: plan.staging.map((_, index) => index), anchor: stagingLanes[0].indices[0] });
-                setMessage('');
-              }}>
-              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray={allStagingSelected ? undefined : '3 2'} />
-                {allStagingSelected ? <path d="m7 12 3 3 7-7" /> : <path d="M8 12h8M12 8v8" />}
-              </svg>
-            </button>
-            {trashButton('staging', 'Staging')}
-          </div>
+      <div className="planner-header-content" id={headerContentId} hidden={headerCollapsed}>
+        <div className="planner-search-row">
+          <ItemSearch label="Planner item or set" placeholder="Search items or sets…" noMatchesText="No matching items or sets."
+            items={searchChoices} describe={describeChoice} clearOnSelect onSelect={(choice) => {
+              if (choice.kind === 'item') add([choice.item.id]);
+              else void addSet(choice.set);
+            }} />
         </div>
-        <div className="planner-staging-frame" ref={stagingFrameRef} data-layout={stagingLayout}>
-          <div ref={stagingRef} className={`planner-staging${hover === 'staging' ? ' is-drop-target' : ''}`} data-layout={stagingLayout}
-            role="region" tabIndex={0} aria-label="Unplaced items" onPointerDown={startStagingPan} onPointerMove={moveStagingPan} onPointerUp={endStagingPan}
-            onPointerCancel={(event) => { endStagingPan(event); marqueeRef.current = null; setMarquee(null); }}
-            onLostPointerCapture={(event) => { if (stagingPan.current?.pointerId === event.pointerId) endStagingPan(event); }}
-            onContextMenu={(event) => { if (stagingTouch.current) event.preventDefault(); }}
-            onClickCapture={(event) => {
-              if (suppressStagingClick.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); suppressStagingClick.current = false; }
-            }}
-            onDragOver={rejectStagingDrop} onDrop={(event) => { rejectStagingDrop(event); finishDrag(); }}>
-            <div className="planner-staging-lanes">
-              {stagingLanes.map((lane) => <section className="planner-staging-lane" key={lane.id} data-lane={lane.id} aria-label={lane.name}>
-                <h3><span>{lane.name}</span></h3>
-                <div className="planner-staging-items">{lane.indices.map((index, position) => <div className="planner-staging-entry" key={index}>
-                  {stagingSeparator(lane, position)}
-                  {slot('staging', plan.staging[index], index)}
-                  {position === lane.indices.length - 1 && stagingSeparator(lane, position + 1)}
-                </div>)}</div>
-              </section>)}
+        {setsError && <p role="alert">Could not load item sets.</p>}
+        <section className="planner-staging-section" aria-labelledby="planner-staging-title">
+          <div className="planner-panel-heading">
+            <h2 id="planner-staging-title">Staging</h2>
+            <div className="planner-panel-tools">
+              <span className="muted">{plan.staging.length}</span>
+              <button type="button" className="planner-layout-button" aria-label={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
+                title={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
+                onClick={() => { setStagingLayout((layout) => layout === 'vertical' ? 'horizontal' : 'vertical'); setMarquee(null); marqueeRef.current = null; }}>
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  {stagingLayout === 'vertical'
+                    ? <><rect x="3" y="3" width="18" height="4" rx="1" /><rect x="3" y="10" width="18" height="4" rx="1" /><rect x="3" y="17" width="18" height="4" rx="1" /></>
+                    : <><rect x="3" y="3" width="4" height="18" rx="1" /><rect x="10" y="3" width="4" height="18" rx="1" /><rect x="17" y="3" width="4" height="18" rx="1" /></>}
+                </svg>
+              </button>
+              <button type="button" className="planner-selection-button" disabled={!plan.staging.length} aria-pressed={allStagingSelected}
+                aria-label={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
+                title={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
+                onClick={() => {
+                  setSelection(allStagingSelected ? null : { area: 'staging', indices: plan.staging.map((_, index) => index), anchor: stagingLanes[0].indices[0] });
+                  setMessage('');
+                }}>
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray={allStagingSelected ? undefined : '3 2'} />
+                  {allStagingSelected ? <path d="m7 12 3 3 7-7" /> : <path d="M8 12h8M12 8v8" />}
+                </svg>
+              </button>
+              {trashButton('staging', 'Staging')}
             </div>
-            {selectionBox('staging')}
           </div>
-          <span className="planner-scroll-fade planner-scroll-fade-top" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 10 4-4 4 4" /></svg></span>
-          <span className="planner-scroll-fade planner-scroll-fade-bottom" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg></span>
-          <span className="planner-scroll-fade planner-scroll-fade-left" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m10 4-4 4 4 4" /></svg></span>
-          <span className="planner-scroll-fade planner-scroll-fade-right" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" /></svg></span>
-        </div>
-      </section>
+          <div className="planner-staging-frame" ref={stagingFrameRef} data-layout={stagingLayout}>
+            <div ref={stagingRef} className={`planner-staging${hover === 'staging' ? ' is-drop-target' : ''}`} data-layout={stagingLayout}
+              role="region" tabIndex={0} aria-label="Unplaced items" onPointerDown={startStagingPan} onPointerMove={moveStagingPan} onPointerUp={endStagingPan}
+              onPointerCancel={(event) => { endStagingPan(event); marqueeRef.current = null; setMarquee(null); }}
+              onLostPointerCapture={(event) => { if (stagingPan.current?.pointerId === event.pointerId) endStagingPan(event); }}
+              onContextMenu={(event) => { if (stagingTouch.current) event.preventDefault(); }}
+              onClickCapture={(event) => {
+                if (suppressStagingClick.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); suppressStagingClick.current = false; }
+              }}
+              onDragOver={rejectStagingDrop} onDrop={(event) => { rejectStagingDrop(event); finishDrag(); }}>
+              <div className="planner-staging-lanes">
+                {stagingLanes.map((lane) => <section className="planner-staging-lane" key={lane.id} data-lane={lane.id} aria-label={lane.name}>
+                  <h3><span>{lane.name}</span></h3>
+                  <div className="planner-staging-items">{lane.indices.map((index, position) => <div className="planner-staging-entry" key={index}>
+                    {stagingSeparator(lane, position)}
+                    {slot('staging', plan.staging[index], index)}
+                    {position === lane.indices.length - 1 && stagingSeparator(lane, position + 1)}
+                  </div>)}</div>
+                </section>)}
+              </div>
+              {selectionBox('staging')}
+            </div>
+            <span className="planner-scroll-fade planner-scroll-fade-top" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 10 4-4 4 4" /></svg></span>
+            <span className="planner-scroll-fade planner-scroll-fade-bottom" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg></span>
+            <span className="planner-scroll-fade planner-scroll-fade-left" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m10 4-4 4 4 4" /></svg></span>
+            <span className="planner-scroll-fade planner-scroll-fade-right" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" /></svg></span>
+          </div>
+        </section>
+      </div>
     </header>
-    {containers.map((container) => <section key={container.id} className="planner-panel planner-storage" aria-labelledby={`planner-${container.id}-title`}>
-      <div className="planner-panel-heading">
-        <h2 id={`planner-${container.id}-title`}>
-          <img className={`planner-container-icon planner-container-icon-${container.id}`} src={`/minimap/mapicons/${container.id === 'inventory' ? 'player' : 'bank_npc'}.png`} alt="" width={32} height={32} draggable={false} />
-          {container.name}
-        </h2>
-        <div className="planner-panel-tools">
-          <span className="muted">{plan.slots[container.id].filter(Boolean).length}/{container.size}</span>
-          {trashButton(container.id, container.name)}
+    <div className="planner-containers">
+      {containers.filter((container) => container.id !== 'equipment').map((container) => <section key={container.id} className="planner-panel planner-storage" aria-labelledby={`planner-${container.id}-title`}>
+        <div className="planner-panel-heading">
+          <h2 id={`planner-${container.id}-title`}>
+            <img className={`planner-container-icon planner-container-icon-${container.id}`} src={`/minimap/mapicons/${container.id === 'inventory' ? 'player' : 'bank_npc'}.png`} alt="" width={24} height={24} draggable={false} />
+            {container.name}
+          </h2>
+          <div className="planner-panel-tools">
+            <span className="muted">{plan.slots[container.id].filter(Boolean).length + (container.id === 'inventory' ? plan.slots.equipment.filter(Boolean).length : 0)}/{container.size + (container.id === 'inventory' ? plannerWornSlots.length : 0)}</span>
+            {trashButton(container.id, container.name)}
+          </div>
         </div>
-      </div>
-      <div className="planner-grid-scroll" role="region" aria-label={`${container.name} grid`} tabIndex={0}>
-        <div className={`planner-grid${container.id === 'inventory' ? ' planner-inventory-grid' : ' planner-bank-grid'}`} style={{ gridTemplateColumns: `repeat(${container.columns}, var(--planner-slot-size))` }}
-          aria-label={`${container.name} slots`} {...gridHandlers(container.id)}>
-          {plan.slots[container.id].map((id, index) => slot(container.id, id, index))}
-          {selectionBox(container.id)}
+        <div className="planner-grid-scroll" role="region" aria-label={`${container.name} grid`} tabIndex={0}>
+          {container.id === 'inventory' ? <div className="planner-inventory-canvas">
+            {storageGrid(containers.find((area) => area.id === 'equipment')!)}
+            {storageGrid(container)}
+          </div> : storageGrid(container)}
         </div>
-      </div>
-    </section>)}
+      </section>)}
+    </div>
     {clearRequest && <ClearSectionDialog name={clearRequest.name} opener={clearRequest.opener}
       onCancel={() => setClearRequest(null)} onConfirm={() => {
         const { area } = clearRequest;
         commit(area === 'staging' ? { ...plan, staging: [] } : {
-          ...plan, slots: { ...plan.slots, [area]: plan.slots[area].map(() => null) },
+          ...plan, slots: { ...plan.slots, [area]: plan.slots[area].map(() => null),
+            ...(area === 'inventory' ? { equipment: plan.slots.equipment.map(() => null) } : {}),
+          },
         });
         setClearRequest(null);
       }} />}
