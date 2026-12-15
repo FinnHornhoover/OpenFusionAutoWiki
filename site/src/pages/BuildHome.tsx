@@ -8,6 +8,7 @@ const ENTITY_TYPES = [
   { type: 'player-stats', label: 'Player Stats' },
   { type: 'combinations', label: 'Combinations' },
   { type: 'outfits', label: 'Outfit Picker' },
+  { type: 'inventory-planner', label: 'Inventory Planner' },
   { type: 'missions', label: 'Missions' },
   { type: 'npcs', label: 'NPCs' },
   { type: 'monsters', label: 'Monsters' },

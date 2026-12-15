@@ -10,9 +10,11 @@ interface Props<T extends SearchItem> {
   searchText?: (item: T) => string;
   label: string;
   clearOnSelect?: boolean;
+  placeholder?: string;
+  noMatchesText?: string;
 }
 
-export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, describe, searchText = describe, label, clearOnSelect = false }: Props<T>) {
+export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, describe, searchText = describe, label, clearOnSelect = false, placeholder = 'Search items', noMatchesText = 'No matching items.' }: Props<T>) {
   const [query, setQuery] = useState(selected?.name ?? '');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -41,7 +43,7 @@ export default function ItemSearch<T extends SearchItem>({ items, selected, onSe
   }}>
     <input role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}
       aria-controls={`${id}-options`} aria-activedescendant={open && matches[active] ? `${id}-${matches[active].id}` : undefined}
-      autoComplete="off" placeholder="Search items" value={query}
+      autoComplete="off" placeholder={placeholder} value={query}
       onFocus={() => { setQuery(''); setActive(0); setOpen(true); }}
       onClick={() => setOpen(true)}
       onChange={(event) => { setQuery(event.target.value); setActive(0); setOpen(true); }}
@@ -59,7 +61,7 @@ export default function ItemSearch<T extends SearchItem>({ items, selected, onSe
         <Icon src={item.icon} size={64} className="icon-item" />
         <span><strong>{item.name}</strong><small>{describe(item)}</small></span>
       </button>)}
-      {!matches.length && <p role="status">No matching items.</p>}
+      {!matches.length && <p role="status">{noMatchesText}</p>}
     </div>}
   </div>;
 }

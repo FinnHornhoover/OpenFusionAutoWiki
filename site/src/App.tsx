@@ -11,6 +11,7 @@ import PlayerStats from './pages/PlayerStats';
 import WorldMap from './pages/WorldMap';
 import Combinations from './pages/Combinations';
 import Outfits from './pages/Outfits';
+import InventoryPlanner from './pages/InventoryPlanner';
 import TopicsIndex from './pages/TopicsIndex';
 
 function PreviousTopicsRoute() {
@@ -35,6 +36,7 @@ export default function App() {
           <Route path="/:build" element={<BuildHome />} />
           <Route path="/:build/combinations" element={<Combinations />} />
           <Route path="/:build/outfits" element={<Outfits />} />
+          <Route path="/:build/inventory-planner" element={<InventoryPlanner />} />
           <Route path="/:build/map" element={<WorldMap />} />
           <Route path="/:build/player-stats" element={<PlayerStats />} />
           <Route path="/:build/topics" element={<TopicsIndex />} />
