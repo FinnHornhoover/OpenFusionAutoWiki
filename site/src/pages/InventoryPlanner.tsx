@@ -7,7 +7,7 @@ import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
-import { emptyPlan, importPlanCsv, placeSelection, planCsv, plannerContainers, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { emptyPlan, importPlanCsv, placeSelection, planCsv, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import './InventoryPlanner.css';
 
 const describeItem = (item: ItemIndexEntry): string => `${item.displayType ?? item.type} Lv ${item.requiredLevel} ${item.rarity} ${item.gender}${item.obtainable ? '' : ' Unobtainable'} ${item.id}`;
@@ -69,7 +69,6 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   });
   const [clearRequest, setClearRequest] = useState<{ area: string; name: string; opener: HTMLElement } | null>(null);
   const [selection, setSelection] = useState<PlannerSelection | null>(null);
-  const allStagingSelected = plan.staging.length > 0 && selection?.area === 'staging' && selection.indices.length === plan.staging.length;
   const [dragging, setDragging] = useState<PlannerSelection | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [message, setMessage] = useState('');
@@ -88,6 +87,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const setData = useRef<Promise<Record<string, ItemSet>> | null>(null);
   const alive = useRef(true);
   const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const itemLocations = useMemo(() => {
+    const locations = new Map<string, PlannerContainer[]>();
+    for (const container of containers) {
+      if (container.id === 'equipment') continue;
+      const ids = new Set(plan.slots[container.id].filter((id): id is string => id !== null));
+      if (container.id === 'inventory') plan.slots.equipment.forEach((id) => { if (id) ids.add(id); });
+      ids.forEach((id) => locations.set(id, [...(locations.get(id) ?? []), container]));
+    }
+    return locations;
+  }, [containers, plan.slots]);
   const canUndo = history.past.some((state) => !samePlannerState(state, plan, itemMap));
   const canRedo = history.future.some((state) => !samePlannerState(state, plan, itemMap));
   const stagingLanes = useMemo(() => plannerStagingLanes(plan.staging, itemMap), [plan.staging, itemMap]);
@@ -269,7 +278,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function pick(area: string, index: number) {
     if (skipClick.current) { skipClick.current = false; return; }
     setMessage('');
-    const ids = area === 'staging' ? plan.staging : plan.slots[area];
+    const ids = plannerAreaItems(plan, area);
     if (!ids[index]) {
       if (selection && area !== 'staging') place(selection, area, index);
       else setSelection(null);
@@ -293,7 +302,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       event.dataTransfer.setDragImage(event.currentTarget, event.clientX - bounds.left, event.clientY - bounds.top);
     }
     if (source.indices.length > 1) {
-      const root = area === 'staging' ? stagingRef.current! : event.currentTarget.parentElement!;
+      const root = area === 'staging' ? stagingRef.current! : area === plannerInventoryCanvas
+        ? event.currentTarget.closest<HTMLElement>('.planner-inventory-canvas')! : event.currentTarget.parentElement!;
       const nodes = source.indices.map((i) => root.querySelector<HTMLElement>(`[data-index="${i}"]`)!).filter(Boolean);
       const bounds = nodes.map((node) => node.getBoundingClientRect());
       const left = Math.min(...bounds.map((r) => r.left)), top = Math.min(...bounds.map((r) => r.top));
@@ -338,7 +348,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     if (!dragging) return;
     event.preventDefault(); event.stopPropagation();
     if (index !== undefined && !area.startsWith('trash:') && area !== 'staging'
-      && (area === 'equipment' || dragging.area === 'equipment')
+      && (area === 'equipment' || dragging.area === 'equipment' || area === plannerInventoryCanvas || dragging.area === plannerInventoryCanvas)
       && !placeSelection(plan, dragging, area, index, containers, stagingPositions)) {
       event.dataTransfer.dropEffect = 'none'; setHover(null); return;
     }
@@ -381,16 +391,42 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const target = `trash:${area}`;
     return <button type="button" className={`planner-trash-button${hover === target ? ' is-drop-target' : ''}`}
       aria-label={`Clear ${name}`} title={`Clear ${name}`}
-      onClick={(event) => setClearRequest({ area, name, opener: event.currentTarget })}
+      onClick={(event) => {
+        if (selection) {
+          const items = plannerAreaItems(plan, selection.area);
+          const indices = [...new Set(selection.indices)].filter((index) => items[index]);
+          if (indices.length > 0 && indices.length < items.filter(Boolean).length) {
+            remove({ ...selection, indices });
+            return;
+          }
+        }
+        setClearRequest({ area, name, opener: event.currentTarget });
+      }}
       onDragOver={(event) => allowDrop(event, target)} onDrop={(event) => drop(event, target, 0)}>
       <img className="planner-trash-normal" src="/ui/trash.png" alt="" width={33} height={32} draggable={false} />
       <img className="planner-trash-hover" src="/ui/trash_hover.png" alt="" width={33} height={32} draggable={false} />
     </button>;
   }
 
+  function selectionButton(area: string, name: string) {
+    const indices = plannerAreaItems(plan, area).flatMap((id, index) => id ? [index] : []);
+    const selected = selection?.area === area && selection.indices.length > 0;
+    const label = `${selected ? 'Deselect' : 'Select'} all ${name.toLowerCase()} items`;
+    return <button type="button" className="planner-selection-button" disabled={!indices.length} aria-pressed={selected}
+      aria-label={label} title={label} onClick={() => {
+        setSelection(selected ? null : { area, indices, anchor: area === 'staging' ? stagingLanes[0].indices[0] : indices[0] });
+        setMessage('');
+      }}>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray={selected ? undefined : '3 2'} />
+        {selected ? <path d="m7 12 3 3 7-7" /> : <path d="M8 12h8M12 8v8" />}
+      </svg>
+    </button>;
+  }
+
   function startMarquee(event: PointerEvent<HTMLDivElement>, area: string, includeFilled = false) {
     if (event.pointerType !== 'mouse' || event.button !== 0 || dragging) return;
-    if (!includeFilled && (event.target as HTMLElement).closest('[data-filled="true"]')) return;
+    if (!includeFilled && !event.shiftKey && (event.target as HTMLElement).closest('[data-filled="true"]')) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     // Leave scrollbar tracks to the browser rather than capturing their pointer.
     if (event.clientX >= bounds.left + event.currentTarget.clientLeft + event.currentTarget.clientWidth
@@ -399,6 +435,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const y = event.clientY - bounds.top + event.currentTarget.scrollTop;
     const value = { area, x, y, endX: x, endY: y,
       additive: (event.ctrlKey || event.metaKey || event.shiftKey) && selection?.area === area ? selection.indices : [] };
+    if (includeFilled || event.shiftKey) event.preventDefault();
     marqueeRef.current = value; moved.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -479,20 +516,28 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function slot(area: string, id: string | null, index: number) {
     const item = id ? itemMap.get(id) : undefined;
-    const selected = selection?.area === area && selection.indices.includes(index);
     const worn = area === 'equipment' ? plannerWornSlots[index] : undefined;
     const label = area === 'staging' ? `Staging item ${index + 1}` : worn ? `Worn ${worn.name}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
+    const selectionArea = area === 'inventory' || worn ? plannerInventoryCanvas : area;
+    const selectionIndex = worn ? plannerWornOrder.indexOf(index) * 6 : area === 'inventory' ? Math.floor(index / 5) * 6 + index % 5 + 1 : index;
+    const selected = selection?.area === selectionArea && selection.indices.includes(selectionIndex);
+    const locations = area === 'staging' && id ? itemLocations.get(id) ?? [] : [];
     return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${area}:${index}` ? ' is-drop-target' : ''}`}
-      data-index={index} data-filled={Boolean(id)} aria-label={`${label}: ${id ? item?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
+      data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? item?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
+      aria-description={locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined}
       title={item ? itemHover(item) : id ?? `${label} Empty`}
       draggable={area !== 'staging' && Boolean(id)} onDragStart={(event) => {
         if (area === 'staging' && !(event.target as HTMLElement).closest('[data-staging-grip]')) { event.preventDefault(); return; }
-        startDrag(event, area, index);
+        startDrag(event, selectionArea, selectionIndex);
       }} onDragEnd={finishDrag}
-      onDragOver={(event) => area === 'staging' ? rejectStagingDrop(event) : allowDrop(event, area, index)}
-      onDrop={(event) => area === 'staging' ? rejectStagingDrop(event) : drop(event, area, index)}
-      onClick={() => pick(area, index)}>
+      onDragOver={(event) => area === 'staging' ? rejectStagingDrop(event) : allowDrop(event, selectionArea, selectionIndex)}
+      onDrop={(event) => area === 'staging' ? rejectStagingDrop(event) : drop(event, selectionArea, selectionIndex)}
+      onClick={() => pick(selectionArea, selectionIndex)}>
       {id && (item ? <Icon src={item.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
+      {locations.length > 0 && <span className="planner-item-locations" aria-hidden="true">
+        {locations.map((container) => <img key={container.id} className={`planner-container-icon planner-container-icon-${container.id}`}
+          src={`/minimap/mapicons/${container.id === 'inventory' ? 'player' : 'bank_npc'}.png`} alt="" title={container.name} draggable={false} />)}
+      </span>}
       {worn && !id && <span className="planner-worn-label">{worn.name}</span>}
       {area === 'staging' && id && <span className="planner-staging-grip" data-staging-grip draggable aria-hidden="true" />}
       {area !== 'staging' && !worn && <span className="planner-slot-number" aria-hidden="true">{index + 1}</span>}
@@ -509,9 +554,9 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const kind = container.id === 'equipment' ? 'worn' : container.id === 'inventory' ? 'inventory' : 'bank';
     const indices = container.id === 'equipment' ? plannerWornOrder : plan.slots[container.id].map((_, index) => index);
     return <div className={`planner-grid planner-${kind}-grid`} style={{ gridTemplateColumns: `repeat(${container.columns}, var(--planner-slot-size))` }}
-      role="group" aria-label={`${container.name} slots`} {...gridHandlers(container.id)}>
+      role="group" aria-label={`${container.name} slots`} {...(kind === 'bank' ? gridHandlers(container.id) : {})}>
       {indices.map((index) => slot(container.id, plan.slots[container.id][index], index))}
-      {selectionBox(container.id)}
+      {kind === 'bank' && selectionBox(container.id)}
     </div>;
   }
 
@@ -594,18 +639,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
                     : <><rect x="3" y="3" width="4" height="18" rx="1" /><rect x="10" y="3" width="4" height="18" rx="1" /><rect x="17" y="3" width="4" height="18" rx="1" /></>}
                 </svg>
               </button>
-              <button type="button" className="planner-selection-button" disabled={!plan.staging.length} aria-pressed={allStagingSelected}
-                aria-label={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
-                title={allStagingSelected ? 'Deselect all staging items' : 'Select all staging items'}
-                onClick={() => {
-                  setSelection(allStagingSelected ? null : { area: 'staging', indices: plan.staging.map((_, index) => index), anchor: stagingLanes[0].indices[0] });
-                  setMessage('');
-                }}>
-                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray={allStagingSelected ? undefined : '3 2'} />
-                  {allStagingSelected ? <path d="m7 12 3 3 7-7" /> : <path d="M8 12h8M12 8v8" />}
-                </svg>
-              </button>
+              {selectionButton('staging', 'staging')}
               {trashButton('staging', 'Staging')}
             </div>
           </div>
@@ -648,13 +682,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           </h2>
           <div className="planner-panel-tools">
             <span className="muted">{plan.slots[container.id].filter(Boolean).length + (container.id === 'inventory' ? plan.slots.equipment.filter(Boolean).length : 0)}/{container.size + (container.id === 'inventory' ? plannerWornSlots.length : 0)}</span>
+            {selectionButton(container.id === 'inventory' ? plannerInventoryCanvas : container.id, container.name)}
             {trashButton(container.id, container.name)}
           </div>
         </div>
         <div className="planner-grid-scroll" role="region" aria-label={`${container.name} grid`} tabIndex={0}>
-          {container.id === 'inventory' ? <div className="planner-inventory-canvas">
+          {container.id === 'inventory' ? <div className="planner-inventory-canvas" {...gridHandlers(plannerInventoryCanvas)}>
             {storageGrid(containers.find((area) => area.id === 'equipment')!)}
             {storageGrid(container)}
+            {selectionBox(plannerInventoryCanvas)}
           </div> : storageGrid(container)}
         </div>
       </section>)}

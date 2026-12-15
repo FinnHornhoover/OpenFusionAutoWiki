@@ -19,6 +19,24 @@ export const plannerWornSlots = [
 
 // Keep saved/CSV slot IDs stable while arranging the worn column for display.
 export const plannerWornOrder: readonly number[] = [4, 5, 6, 1, 2, 3, 0, 7, 8];
+export const plannerInventoryCanvas = 'inventory-canvas';
+
+function slotLocation(area: string, index: number): { area: string; index: number } | undefined {
+  if (area !== plannerInventoryCanvas) return { area, index };
+  const column = index % 6, row = Math.floor(index / 6);
+  if (column) return { area: 'inventory', index: row * 5 + column - 1 };
+  const worn = plannerWornOrder[row];
+  return worn === undefined ? undefined : { area: 'equipment', index: worn };
+}
+
+export function plannerAreaItems(state: PlannerState, area: string): (string | null)[] {
+  if (area === 'staging') return state.staging;
+  if (area !== plannerInventoryCanvas) return state.slots[area];
+  return Array.from({ length: 60 }, (_, index) => {
+    const location = slotLocation(area, index);
+    return location ? state.slots[location.area][location.index] ?? null : null;
+  });
+}
 
 function fitsWornSlot(index: number, id: string): boolean {
   return plannerWornSlots[index]?.typeId === Number(id.split('-')[0]);
@@ -107,14 +125,20 @@ export function restorePlan(value: unknown, containers: PlannerContainer[]): Pla
 
 export function removeSelection(state: PlannerState, selection: PlannerSelection): PlannerState {
   const indices = new Set(selection.indices);
-  return selection.area === 'staging'
-    ? { ...state, staging: state.staging.filter((_, i) => !indices.has(i)) }
-    : { ...state, slots: { ...state.slots, [selection.area]: state.slots[selection.area].map((id, i) => indices.has(i) ? null : id) } };
+  if (selection.area === 'staging') return { ...state, staging: state.staging.filter((_, i) => !indices.has(i)) };
+  const slots = { ...state.slots };
+  indices.forEach((index) => {
+    const location = slotLocation(selection.area, index);
+    if (!location) return;
+    if (slots[location.area] === state.slots[location.area]) slots[location.area] = [...slots[location.area]];
+    slots[location.area][location.index] = null;
+  });
+  return { ...state, slots };
 }
 
 /** Place fitting offsets; staging copies, while grid moves retain displaced items. */
 export function placeSelection(state: PlannerState, selection: PlannerSelection, target: string, index: number, containers: PlannerContainer[], stagingPositions?: ReadonlyMap<number, PlannerPoint>): PlannerState | null {
-  const source = selection.area === 'staging' ? state.staging : state.slots[selection.area];
+  const source = plannerAreaItems(state, selection.area);
   const indices = [...new Set(selection.indices)].filter((i) => source[i]).sort((a, b) => a - b);
   if (!indices.length) return null;
   if (target === 'staging') {
@@ -124,8 +148,9 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     remaining.splice(insert, 0, ...indices.map((i) => source[i]!));
     return { ...state, staging: remaining };
   }
-  const destination = containers.find((c) => c.id === target)!;
-  const origin = containers.find((c) => c.id === selection.area);
+  const canvas: PlannerContainer = { id: plannerInventoryCanvas, name: 'Inventory', columns: 6, size: 60 };
+  const destination = target === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === target)!;
+  const origin = selection.area === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === selection.area);
   const anchor = indices.includes(selection.anchor) ? selection.anchor : indices[0];
   const pointFor = (i: number): PlannerPoint | undefined => {
     if (origin?.id === 'equipment') return { x: 0, y: plannerWornOrder.indexOf(i) };
@@ -143,21 +168,30 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     if (col < 0 || col >= destination.columns || row < 0) return -1;
     return target === 'equipment' ? plannerWornOrder[row] ?? -1 : row * destination.columns + col;
   });
-  const fitted = indices.map((from, i) => ({ from, to: positions[i] })).filter(({ from, to }) =>
-    to >= 0 && to < destination.size && (target !== 'equipment' || fitsWornSlot(to, source[from]!)));
+  const fitted = indices.map((from, i) => ({ from, to: positions[i] })).filter(({ from, to }) => {
+    if (to < 0 || to >= destination.size) return false;
+    const location = slotLocation(target, to);
+    return location && (location.area !== 'equipment' || fitsWornSlot(location.index, source[from]!));
+  });
   if (!fitted.length || new Set(fitted.map(({ to }) => to)).size !== fitted.length) return null;
-  const slots = { ...state.slots, [target]: [...state.slots[target]] };
+  const slots = { ...state.slots };
+  const key = (location: { area: string; index: number }) => `${location.area}:${location.index}`;
+  const write = (location: { area: string; index: number }, id: string | null) => {
+    if (slots[location.area] === state.slots[location.area]) slots[location.area] = [...slots[location.area]];
+    slots[location.area][location.index] = id;
+  };
   if (origin) {
-    slots[origin.id] = origin.id === target ? slots[target] : [...state.slots[origin.id]];
-    fitted.forEach(({ from }) => { slots[origin.id][from] = null; });
-    const displaced = fitted.map(({ to }) => slots[target][to]).filter((id): id is string => id !== null);
-    const destinations = new Set(fitted.map(({ to }) => to));
-    const vacancies = fitted.map(({ from }) => from).filter((i) => origin.id !== target || !destinations.has(i));
-    displaced.forEach((id, i) => { slots[origin.id][vacancies[i]] = id; });
+    const origins = fitted.map(({ from }) => slotLocation(origin.id, from)!);
+    const destinations = fitted.map(({ to }) => slotLocation(target, to)!);
+    origins.forEach((location) => write(location, null));
+    const displaced = destinations.map((location) => slots[location.area][location.index]).filter((id): id is string => id !== null);
+    const destinationKeys = new Set(destinations.map(key));
+    const vacancies = origins.filter((location) => !destinationKeys.has(key(location)));
+    displaced.forEach((id, i) => write(vacancies[i], id));
   }
-  fitted.forEach(({ from, to }) => { slots[target][to] = source[from]; });
+  fitted.forEach(({ from, to }) => write(slotLocation(target, to)!, source[from]!));
   // A swap out of a worn slot must not leave an incompatible displaced item in it.
-  if (origin?.id === 'equipment' && slots.equipment.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
+  if (slots.equipment?.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
   return { ...state, slots };
 }
 
