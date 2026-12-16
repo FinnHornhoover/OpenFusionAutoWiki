@@ -87,20 +87,25 @@ function indexEntry(set: ItemSet): ItemSetIndexEntry {
     name: set.name,
     itemCount: set.items.length,
     items: set.items.slice(0, 5).map(({ type, id, name, icon }) => ({ type, id, name, icon })),
+    sourceItemIds: set.sourceItemIds?.slice(0, 5),
   };
 }
 
 export async function normalizeItemSets(slug: string): Promise<{ count: number; itemCount: number }> {
   const [fixedSets, itemRefs] = await Promise.all([loadFixedItemSets(slug), loadItemRefs(slug)]);
   const sets = Object.values(fixedSets)
-    .map((set): ItemSet => ({
-      id: set.id,
-      name: set.name,
-      items: Array.from(new Set(set.items))
+    .map((set): ItemSet => {
+      const items = Array.from(new Set(set.items))
         .map((id) => itemRefs.get(id))
-        .filter((ref): ref is ItemSetItem => Boolean(ref))
-        .sort(compareSetItems),
-    }))
+        .filter((ref): ref is ItemSetItem => Boolean(ref));
+      return {
+        id: set.id,
+        name: set.name,
+        // Staging uses authored order; catalog views retain their display sorting.
+        sourceItemIds: items.map((item) => String(item.id)),
+        items: items.slice().sort(compareSetItems),
+      };
+    })
     .filter((set) => set.items.length > 0)
     .sort((a, b) => a.id - b.id || a.name.localeCompare(b.name));
 

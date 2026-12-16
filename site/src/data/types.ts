@@ -810,6 +810,7 @@ export interface ItemSet {
   id: number;
   name: string;
   items: ItemSetItem[];
+  sourceItemIds?: string[];
 }
 
 export interface ItemSetIndexEntry {
@@ -818,6 +819,7 @@ export interface ItemSetIndexEntry {
   name: string;
   itemCount: number;
   items?: Ref[];
+  sourceItemIds?: string[];
 }
 
 export interface BuildMeta {

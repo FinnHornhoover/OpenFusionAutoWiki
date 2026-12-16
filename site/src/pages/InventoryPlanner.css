@@ -24,9 +24,9 @@
 .planner-panel-heading h2 { display: flex; align-items: center; gap: .5rem; margin: 0; font-size: 1.2rem; }
 .planner-panel-heading small, .planner-panel-heading > span { font-size: .8rem; font-weight: normal; color: var(--color-text-muted); }
 .planner-panel-heading h2 small { margin-left: .5rem; }
-:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle) { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
-:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle) svg { width: 33px; height: 32px; padding: 4px; border: 1px solid var(--color-accent); border-radius: var(--radius-sm); background: var(--color-bg); }
-:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle):hover:not(:disabled) svg,
+:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle, .planner-move-button) { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; }
+:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle, .planner-move-button) svg { width: 33px; height: 32px; padding: 4px; border: 1px solid var(--color-accent); border-radius: var(--radius-sm); background: var(--color-bg); }
+:is(.planner-layout-button, .planner-selection-button, .planner-sort-button, .planner-container-toggle, .planner-history-button, .planner-header-toggle, .planner-move-button):hover:not(:disabled) svg,
 .planner-selection-button[aria-pressed="true"] svg { border-color: var(--color-accent); color: var(--color-accent); }
 .planner-staging-section { min-width: 0; }
 .planner-staging-frame { position: relative; min-width: 0; margin-inline: -1rem; overflow: hidden; border-radius: 0 0 var(--radius-md) var(--radius-md); }
@@ -54,6 +54,8 @@
 .planner-staging-lane h3::before { content: ''; position: absolute; z-index: -1; inset: -8px -12px calc(-1 * var(--planner-staging-gap)); background: var(--color-bg); pointer-events: none; }
 .planner-staging-items { display: flex; flex-direction: column; gap: var(--planner-staging-gap); min-width: var(--planner-slot-size); min-height: calc(3 * var(--planner-slot-size) + 2 * var(--planner-staging-gap)); }
 .planner-staging-entry { position: relative; flex: 0 0 var(--planner-slot-size); width: var(--planner-slot-size); height: var(--planner-slot-size); }
+.planner-staging-empty { display: block; width: 100%; height: 100%; padding: 0; border: 1px dashed #29445a; border-radius: var(--radius-sm); background: #ffffff03; }
+.planner-staging-empty:hover { border-color: #426078; }
 .planner-staging-separator { position: absolute; z-index: 2; top: calc(-1 * var(--planner-staging-gap)); left: 0; width: 100%; height: var(--planner-staging-gap); }
 .planner-staging-separator.is-last { top: 100%; }
 .planner-staging-separator.is-drop-enabled::before { content: ''; position: absolute; inset: calc((var(--planner-staging-gap) - 32px) / 2) 0; }
@@ -111,11 +113,13 @@
 .planner-clear-actions button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 .planner-sort-dialog { width: min(660px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1.25rem; color: var(--color-text); background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-md); }
 .planner-sort-dialog::backdrop { background: #000a; }
+.planner-move-dialog { width: min(420px, calc(100vw - 2rem)); }
 .planner-sort-dialog h2 { margin: 0 0 1rem; font-size: 1.2rem; }
 .planner-sort-dialog h3 { margin: 1.25rem 0 .75rem; font-size: 1rem; }
 .planner-sort-dialog fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .planner-sort-dialog label { display: grid; gap: .35rem; font-size: .85rem; }
-.planner-sort-dialog select, .planner-sort-dialog button { min-width: 0; min-height: 44px; padding: .5rem .6rem; font: inherit; color: var(--color-text); background: var(--color-bg); border: 1px solid #426078; border-radius: var(--radius-sm); }
+.planner-sort-dialog select { min-width: 0; min-height: 44px; }
+.planner-sort-dialog button { min-width: 0; min-height: 44px; padding: .5rem .6rem; font: inherit; color: var(--color-text); background: var(--color-bg); border: 1px solid #426078; border-radius: var(--radius-sm); }
 .planner-sort-dialog button { cursor: pointer; }
 .planner-sort-dialog button:hover:not(:disabled) { border-color: var(--color-accent); }
 .planner-sort-dialog :is(button, select):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }

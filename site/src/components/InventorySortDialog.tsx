@@ -36,10 +36,10 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
     return { ...previous, blocks };
   });
   const ruleFields = (field: 'primary' | 'secondary', label: string) => <div className="planner-sort-rule">
-    <label>{label}<select value={options[field].key} onChange={(event) => setOptions((previous) => ({
+    <label>{label}<select className="styled-select" value={options[field].key} onChange={(event) => setOptions((previous) => ({
       ...previous, [field]: { ...previous[field], key: event.target.value as SortKey },
     }))}>{sortKeys.map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select></label>
-    <label>Direction<select aria-label={`${label} direction`} value={options[field].direction} onChange={(event) => setOptions((previous) => ({
+    <label>Direction<select className="styled-select" aria-label={`${label} direction`} value={options[field].direction} onChange={(event) => setOptions((previous) => ({
       ...previous, [field]: { ...previous[field], direction: event.target.value as SortRule['direction'] },
     }))}><option value="ascending">Increasing</option><option value="descending">Decreasing</option></select></label>
   </div>;
@@ -65,7 +65,7 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
     <form onSubmit={(event) => { event.preventDefault(); void run('container'); }}>
       <h2 id={titleId}>Auto-sort {name}</h2>
       <fieldset disabled={busy}>
-        <label>Default orientation<select ref={preset} value={orientation} onChange={(event) => {
+        <label>Default orientation<select className="styled-select" ref={preset} value={orientation} onChange={(event) => {
           const orientation = event.target.value as SortOrientation;
           setOptions((previous) => ({ ...previous, blocks: previous.blocks.map((block) => ({ ...block, orientation })) }));
         }}><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="custom" disabled>Custom</option></select></label>
@@ -77,7 +77,7 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
         <ol className="planner-sort-blocks">
           {options.blocks.map((block, index) => <li key={block.id}>
             <span>{sortBlockNames[block.id]}</span>
-            <select aria-label={`${sortBlockNames[block.id]} orientation`} value={block.orientation} onChange={(event) => setOptions((previous) => ({
+            <select className="styled-select" aria-label={`${sortBlockNames[block.id]} orientation`} value={block.orientation} onChange={(event) => setOptions((previous) => ({
               ...previous, blocks: previous.blocks.map((entry) => entry.id === block.id ? { ...entry, orientation: event.target.value as SortOrientation } : entry),
             }))}><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option></select>
             <button type="button" className="planner-sort-move" disabled={index === 0} aria-label={`Move ${sortBlockNames[block.id]} up`} title="Move up" onClick={() => move(index, -1)}>

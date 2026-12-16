@@ -1,4 +1,4 @@
-import type { PlannerContainer, PlannerState } from './inventoryPlanner';
+import { plannerStorageTargets, type PlannerContainer, type PlannerState } from './inventoryPlanner';
 
 export type SortBlock = 'armor' | 'weapons' | 'accessories' | 'vehicles' | 'other';
 export type SortOrientation = 'horizontal' | 'vertical';
@@ -49,10 +49,7 @@ function blockFor(type: number): SortBlock {
 /** Set-aware packing. Worn items and staging are deliberately outside the sortable storage. */
 export function sortInventoryPlan(state: PlannerState, containers: readonly PlannerContainer[], items: ReadonlyMap<string, SortItem>, sets: readonly SortSet[], preferences: InventorySortOptions, area: string | 'all'): PlannerState {
   const options = restoreSortOptions(preferences);
-  const storage = containers.filter((container) => container.id !== 'equipment');
-  const targets = area === 'all'
-    ? [...storage.filter((container) => container.id !== 'inventory'), ...storage.filter((container) => container.id === 'inventory')]
-    : storage.filter((container) => container.id === area);
+  const targets = plannerStorageTargets(containers, area);
   if (!targets.length) throw new Error('Unknown sorting container.');
   const ids = targets.flatMap((container) => state.slots[container.id].filter((id): id is string => id !== null));
   if (!ids.length) return state;
@@ -125,7 +122,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     const orderedFamilies = [...byFamily].map(([id, values]) => ({ id, values, rank: familyRank(values) }))
       .sort((a, b) => priority(a.values) - priority(b.values)
         || compareFamily(a.rank, b.rank, options.primary) || compareFamily(a.rank, b.rank, options.secondary) || a.id - b.id);
-    return orderedFamilies.flatMap(({ values }) => {
+    const units = orderedFamilies.flatMap(({ values }) => {
       const family = families.get(values[0]);
       if (block === 'armor' && family?.armor) {
         const queues = [1, 2, 3].map((t) => values.filter((id) => type(id) === t).sort(compare));
@@ -143,6 +140,15 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
       const ordered = values.sort((a, b) => block === 'armor' ? type(a) - type(b) || compare(a, b) : compare(a, b));
       return sequence(ordered, block === 'armor' ? 3 : 5, family ? 1 : 2, !family);
     });
+    if (block !== 'armor') return units;
+    const complete = (unit: Unit) => unit.fixed && unit.members.length === 3;
+    // Rank actual complete triplets, not the set definition or its spare pieces.
+    // Even a family with a full triplet can also produce incomplete duplicate units.
+    const triplets = units.filter(complete).map((unit) => ({
+      unit, rank: familyRank(unit.members.map((member) => member.id)), family: families.get(unit.members[0].id)!.id,
+    })).sort((a, b) => compareFamily(a.rank, b.rank, options.primary)
+      || compareFamily(a.rank, b.rank, options.secondary) || a.family - b.family);
+    return [...triplets.map(({ unit }) => unit), ...units.filter((unit) => !complete(unit))];
   };
 
   const blocks = options.blocks.map((block) => ({ ...block, units: makeUnits(block.id, block.orientation) }));

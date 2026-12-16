@@ -1,7 +1,7 @@
 export interface PlannerContainer { id: string; name: string; columns: number; size: number }
-export interface PlannerState { staging: string[]; slots: Record<string, (string | null)[]> }
+export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]> }
 export interface PlannerSelection { area: string; indices: number[]; anchor: number }
-export interface StagingLane { id: string; name: string; indices: number[] }
+export interface StagingLane { id: string; name: string; indices: number[]; cells: (number | null)[] }
 export interface PlannerPoint { x: number; y: number }
 
 // OpenFusion EQUIP_SLOT_* order; active booster effects are not worn-item slots.
@@ -42,7 +42,10 @@ function fitsWornSlot(index: number, id: string): boolean {
   return plannerWornSlots[index]?.typeId === Number(id.split('-')[0]);
 }
 
-export function plannerStagingLanes(staging: readonly string[], items: ReadonlyMap<string, { typeId: number }>): StagingLane[] {
+// Bound persisted cell coordinates, including positions imported from CSV.
+const MAX_STAGING_OFFSET = 100_000;
+
+export function plannerStagingLanes(staging: readonly string[], items: ReadonlyMap<string, { typeId: number }>, offsets?: readonly number[]): StagingLane[] {
   const types = [
     { id: 'shirts', name: 'Shirts', type: 1 },
     { id: 'pants', name: 'Pants', type: 2 },
@@ -56,20 +59,75 @@ export function plannerStagingLanes(staging: readonly string[], items: ReadonlyM
     { id: 'crates', name: 'Crates', type: 9 },
     { id: 'other', name: 'Other', type: -1 },
   ];
-  const lanes = types.map(({ id, name }) => ({ id, name, indices: [] as number[] }));
+  const lanes = types.map(({ id, name }) => ({ id, name, indices: [] as number[], cells: [] as (number | null)[] }));
   const byType = new Map(types.map(({ type }, index) => [type, lanes[index]]));
+  const occupied = new Map(lanes.map((lane) => [lane.id, new Map<number, number>()]));
+  const occupiedPositions = new Set<number>();
   staging.forEach((id, index) => {
     const type = items.get(id)?.typeId ?? Number(id.split('-')[0]);
-    (byType.get(type) ?? lanes[lanes.length - 1]).indices.push(index);
+    const lane = byType.get(type) ?? lanes[lanes.length - 1], cells = occupied.get(lane.id)!;
+    let position = offsets?.[index] ?? -1;
+    if (!Number.isSafeInteger(position) || position < 0 || position > MAX_STAGING_OFFSET || cells.has(position)) {
+      position = 0;
+      while (cells.has(position)) position++;
+    }
+    cells.set(position, index); occupiedPositions.add(position);
+  });
+  // Close only gaps shared by every lane; individual lane padding stays aligned.
+  const positions = [...occupiedPositions].sort((a, b) => a - b);
+  lanes.forEach((lane) => {
+    const cells = occupied.get(lane.id)!;
+    if (!cells.size) return;
+    lane.cells = positions.map((position) => cells.get(position) ?? null);
+    lane.indices = lane.cells.filter((index): index is number => index !== null);
   });
   return lanes.filter((lane) => lane.indices.length > 0);
 }
 
+function stagingCellOffsets(staging: readonly string[], items: ReadonlyMap<string, { typeId: number }>, saved?: readonly number[]): number[] {
+  const offsets = Array<number>(staging.length);
+  plannerStagingLanes(staging, items, saved).forEach((lane) => lane.cells.forEach((index, position) => {
+    if (index !== null) offsets[index] = position;
+  }));
+  return offsets;
+}
+
+export function addStagingItems(state: PlannerState, ids: readonly string[], items: ReadonlyMap<string, { typeId: number }>): PlannerState {
+  if (!ids.length) return state;
+  const added = stagingCellOffsets(ids, items), height = Math.max(...added) + 1;
+  const previous = stagingCellOffsets(state.staging, items, state.stagingOffsets);
+  return { ...state, staging: [...ids, ...state.staging], stagingOffsets: [...added, ...previous.map((position) => position + height)] };
+}
+
+/** Move inside a lane: separators insert; empty cells retain the selected offsets. */
+export function placeStagingSelection(state: PlannerState, selection: PlannerSelection, laneId: string, position: number,
+  items: ReadonlyMap<string, { typeId: number }>, insert = false): PlannerState | null {
+  if (selection.area !== 'staging' || !Number.isSafeInteger(position) || position < 0 || position > MAX_STAGING_OFFSET) return null;
+  const lanes = plannerStagingLanes(state.staging, items, state.stagingOffsets), lane = lanes.find((entry) => entry.id === laneId);
+  const selected = new Set(selection.indices.filter((index) => state.staging[index]));
+  if (!lane || !selected.size || [...selected].some((index) => !lane.indices.includes(index))) return null;
+  const offsets = stagingCellOffsets(state.staging, items, state.stagingOffsets);
+  const indices = lane.indices.filter((index) => selected.has(index));
+  if (insert) {
+    if (position > lane.cells.length) return null;
+    const cells = lane.cells.filter((index) => index === null || !selected.has(index));
+    const target = position - indices.filter((index) => offsets[index] < position).length;
+    cells.splice(target, 0, ...indices);
+    cells.forEach((index, offset) => { if (index !== null) offsets[index] = offset; });
+  } else {
+    const anchor = selected.has(selection.anchor) ? selection.anchor : indices[0], delta = position - offsets[anchor];
+    const occupied = new Set(lane.indices.filter((index) => !selected.has(index)).map((index) => offsets[index]));
+    if (indices.some((index) => offsets[index] + delta < 0 || offsets[index] + delta > MAX_STAGING_OFFSET || occupied.has(offsets[index] + delta))) return null;
+    indices.forEach((index) => { offsets[index] += delta; });
+  }
+  return { ...state, stagingOffsets: stagingCellOffsets(state.staging, items, offsets) };
+}
+
 export function plannerStagingPositions(lanes: readonly StagingLane[], layout: 'horizontal' | 'vertical'): Map<number, PlannerPoint> {
-  return new Map(lanes.flatMap((lane, laneIndex) => lane.indices.map((index, position) => [index, {
+  return new Map(lanes.flatMap((lane, laneIndex) => (lane.cells ?? lane.indices).flatMap((index, position) => index === null ? [] : [[index, {
     x: layout === 'vertical' ? laneIndex : position,
     y: layout === 'vertical' ? position : laneIndex,
-  }] as const)));
+  }] as const])));
 }
 
 export function samePlannerState(a: PlannerState, b: PlannerState, items: ReadonlyMap<string, { typeId: number }>): boolean {
@@ -80,13 +138,13 @@ export function samePlannerState(a: PlannerState, b: PlannerState, items: Readon
     const other = b.slots[area];
     return !other || a.slots[area].length !== other.length || a.slots[area].some((id, index) => id !== other[index]);
   })) return false;
-  if (a.staging.every((id, index) => id === b.staging[index])) return true;
+  if (a.stagingOffsets === b.stagingOffsets && a.staging.every((id, index) => id === b.staging[index])) return true;
   // Interleaving between different type lanes is invisible; only order within a lane matters.
-  const first = plannerStagingLanes(a.staging, items), second = plannerStagingLanes(b.staging, items);
+  const first = plannerStagingLanes(a.staging, items, a.stagingOffsets), second = plannerStagingLanes(b.staging, items, b.stagingOffsets);
   return first.length === second.length && first.every((lane, index) => {
     const other = second[index];
-    return lane.id === other.id && lane.indices.length === other.indices.length
-      && lane.indices.every((item, position) => a.staging[item] === b.staging[other.indices[position]]);
+    return lane.id === other.id && lane.cells.length === other.cells.length
+      && lane.cells.every((item, position) => (item === null ? null : a.staging[item]) === (other.cells[position] === null ? null : b.staging[other.cells[position]!]));
   });
 }
 
@@ -99,7 +157,7 @@ export function plannerContainers(build: string): PlannerContainer[] {
     { id: 'inventory', name: 'Inventory', columns: 5, size: 50 },
     { id: 'equipment', name: 'Worn', columns: 1, size: plannerWornSlots.length },
     { id: 'bank', name: 'Bank', columns: 6, size: bankSize },
-    ...(build === 'retrobution' ? ['Gold', 'Sapphire', 'Emerald', 'Ruby'].map((name) => ({
+    ...(build === 'retrobution' ? ['Gold', 'Emerald', 'Ruby', 'Sapphire'].map((name) => ({
       id: name.toLowerCase(), name: `${name} Bank`, columns: 6, size: 200,
     })) : []),
   ];
@@ -109,13 +167,46 @@ export function emptyPlan(containers: PlannerContainer[]): PlannerState {
   return { staging: [], slots: Object.fromEntries(containers.map((c) => [c.id, Array<string | null>(c.size).fill(null)])) };
 }
 
+export function plannerStorageTargets(containers: readonly PlannerContainer[], area: string): PlannerContainer[] {
+  const storage = containers.filter((container) => container.id !== 'equipment');
+  return area === 'all'
+    ? [...storage.filter((container) => container.id !== 'inventory'), ...storage.filter((container) => container.id === 'inventory')]
+    : storage.filter((container) => container.id === area);
+}
+
+export function moveStagingItems(state: PlannerState, containers: readonly PlannerContainer[], area: string, items: ReadonlyMap<string, { typeId: number }>, selectedIndices?: readonly number[]): PlannerState {
+  // Use the visible lane order, retaining each lane's item order in either layout.
+  const selected = new Set(selectedIndices?.filter((index) => state.staging[index]));
+  const indices = plannerStagingLanes(state.staging, items, state.stagingOffsets).flatMap((lane) => lane.indices)
+    .filter((index) => !selected.size || selected.has(index));
+  const slots = { ...state.slots };
+  let moved = 0;
+  for (const container of plannerStorageTargets(containers, area)) {
+    if (moved === indices.length) break;
+    const values = [...state.slots[container.id]];
+    const before = moved;
+    for (let index = 0; index < values.length && moved < indices.length; index++) {
+      if (values[index] === null) values[index] = state.staging[indices[moved++]];
+    }
+    if (moved > before) slots[container.id] = values;
+  }
+  if (!moved) return state;
+  const placed = new Set(indices.slice(0, moved));
+  const offsets = stagingCellOffsets(state.staging, items, state.stagingOffsets);
+  const staging = state.staging.filter((_, index) => !placed.has(index));
+  return { ...state, slots, staging, stagingOffsets: stagingCellOffsets(staging, items, offsets.filter((_, index) => !placed.has(index))) };
+}
+
 export function restorePlan(value: unknown, containers: PlannerContainer[]): PlannerState {
   const empty = emptyPlan(containers);
   if (!value || typeof value !== 'object') return empty;
   const saved = value as Partial<PlannerState>;
   const itemId = (v: unknown): v is string => typeof v === 'string' && /^\d+-\d+$/.test(v);
+  const entries = Array.isArray(saved.staging) ? saved.staging.map((id, index) => ({ id, offset: saved.stagingOffsets?.[index] ?? NaN })).filter((entry) => itemId(entry.id)) : [];
+  const staging = entries.map((entry) => entry.id);
   return {
-    staging: Array.isArray(saved.staging) ? saved.staging.filter(itemId) : [],
+    staging,
+    ...(Array.isArray(saved.stagingOffsets) ? { stagingOffsets: stagingCellOffsets(staging, new Map(), entries.map((entry) => entry.offset)) } : {}),
     slots: Object.fromEntries(containers.map((c) => [c.id, empty.slots[c.id].map((_, i) => {
       const id = saved.slots?.[c.id]?.[i];
       return itemId(id) && (c.id !== 'equipment' || fitsWornSlot(i, id)) ? id : null;
@@ -125,7 +216,11 @@ export function restorePlan(value: unknown, containers: PlannerContainer[]): Pla
 
 export function removeSelection(state: PlannerState, selection: PlannerSelection): PlannerState {
   const indices = new Set(selection.indices);
-  if (selection.area === 'staging') return { ...state, staging: state.staging.filter((_, i) => !indices.has(i)) };
+  if (selection.area === 'staging') {
+    const offsets = stagingCellOffsets(state.staging, new Map(), state.stagingOffsets);
+    const staging = state.staging.filter((_, i) => !indices.has(i));
+    return { ...state, staging, stagingOffsets: stagingCellOffsets(staging, new Map(), offsets.filter((_, i) => !indices.has(i))) };
+  }
   const slots = { ...state.slots };
   indices.forEach((index) => {
     const location = slotLocation(selection.area, index);
@@ -143,6 +238,12 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
   if (!indices.length) return null;
   if (target === 'staging') {
     if (selection.area !== 'staging') return null;
+    if (state.stagingOffsets) {
+      const lane = plannerStagingLanes(state.staging, new Map(), state.stagingOffsets).find((entry) => entry.indices.includes(indices[0]));
+      if (!lane) return null;
+      const position = index === state.staging.length ? lane.cells.length : lane.cells.indexOf(index);
+      return placeStagingSelection(state, selection, lane.id, position, new Map(), true);
+    }
     const remaining = state.staging.filter((_, i) => !indices.includes(i));
     const insert = index - indices.filter((i) => i < index).length;
     remaining.splice(insert, 0, ...indices.map((i) => source[i]!));
@@ -207,7 +308,10 @@ export function planCsv(state: PlannerState, containers: PlannerContainer[], bui
       build, container.name, i + 1, Math.floor(i / container.columns) + 1, i % container.columns + 1, id ?? '', id ? items.get(id)?.name ?? id : '',
     ]));
   }
-  state.staging.forEach((id, i) => rows.push([build, 'Staging', i + 1, '', '', id, items.get(id)?.name ?? id]));
+  const stagingLanes = plannerStagingLanes(state.staging, new Map(), state.stagingOffsets);
+  const offsets = stagingCellOffsets(state.staging, new Map(), state.stagingOffsets);
+  const laneIndices = new Map(stagingLanes.flatMap((lane, index) => lane.indices.map((item) => [item, index + 1] as const)));
+  state.staging.forEach((id, i) => rows.push([build, 'Staging', i + 1, offsets[i] + 1, laneIndices.get(i)!, id, items.get(id)?.name ?? id]));
   return '\uFEFF' + rows.map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }
 
@@ -258,6 +362,8 @@ export function importPlanCsv(text: string, containers: PlannerContainer[], buil
   const byName = new Map(containers.map((container) => [container.name.toLowerCase(), container]));
   const seen = new Set<string>();
   const staging = new Map<number, string>();
+  const offsets = new Map<number, number>();
+  const stagingCells = new Set<string>();
   rows.forEach((row, index) => {
     const fail = (message: string): never => { throw new Error(`CSV row ${index + 2}: ${message}`); };
     if (row.length !== header.length) fail('Incorrect number of columns.');
@@ -277,8 +383,21 @@ export function importPlanCsv(text: string, containers: PlannerContainer[], buil
     if (id && (!/^\d+-\d+$/.test(id) || !items.has(id))) fail(`Unknown item ID: ${id}.`);
     if (id && container?.id === 'equipment' && !fitsWornSlot(slot - 1, id)) fail(`Item does not fit the ${plannerWornSlots[slot - 1].name} slot.`);
     if (container) next.slots[container.id][slot - 1] = id || null;
-    else if (id) staging.set(slot, id);
+    else if (id) {
+      staging.set(slot, id);
+      if (columns.has('row') && cell('row')) {
+        const row = Number(cell('row'));
+        if (!/^\d+$/.test(cell('row')) || !Number.isSafeInteger(row) || row < 1 || row > MAX_STAGING_OFFSET + 1) fail('Invalid staging row.');
+        const type = Number(id.split('-')[0]);
+        const lane = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10].includes(type) ? type : -1;
+        const cellKey = `${lane}:${row}`;
+        if (stagingCells.has(cellKey)) fail('Duplicate staging position.');
+        stagingCells.add(cellKey); offsets.set(slot, row - 1);
+      }
+    }
   });
-  next.staging = [...staging].sort(([a], [b]) => a - b).map(([, id]) => id);
+  const entries = [...staging].sort(([a], [b]) => a - b);
+  next.staging = entries.map(([, id]) => id);
+  if (offsets.size) next.stagingOffsets = stagingCellOffsets(next.staging, new Map(), entries.map(([slot]) => offsets.get(slot) ?? NaN));
   return next;
 }
