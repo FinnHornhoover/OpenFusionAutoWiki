@@ -8,13 +8,14 @@ interface Props<T extends SearchItem> {
   onSelect: (item: T) => void;
   describe: (item: T) => string;
   searchText?: (item: T) => string;
+  filterResult?: (item: T, query: string) => boolean;
   label: string;
   clearOnSelect?: boolean;
   placeholder?: string;
   noMatchesText?: string;
 }
 
-export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, describe, searchText = describe, label, clearOnSelect = false, placeholder = 'Search items', noMatchesText = 'No matching items.' }: Props<T>) {
+export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, describe, searchText = describe, filterResult, label, clearOnSelect = false, placeholder = 'Search items', noMatchesText = 'No matching items.' }: Props<T>) {
   const [query, setQuery] = useState(selected?.name ?? '');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -23,11 +24,11 @@ export default function ItemSearch<T extends SearchItem>({ items, selected, onSe
   const matches = useMemo(() => {
     const text = query.trim().toLowerCase();
     const tokens = text.split(/\s+/).filter(Boolean);
-    return items.filter((item) => tokens.every((token) => `${item.name} ${searchText(item)}`.toLowerCase().includes(token)))
+    return items.filter((item) => tokens.every((token) => `${item.name} ${searchText(item)}`.toLowerCase().includes(token)) && (!filterResult || filterResult(item, query)))
       .map((item) => ({ item, score: !text ? (item.id === selected?.id ? 0 : 1) : item.name.toLowerCase() === text ? 0 : item.name.toLowerCase().startsWith(text) ? 1 : item.name.toLowerCase().includes(text) ? 2 : 3 }))
       .sort((a, b) => a.score - b.score || a.item.name.localeCompare(b.item.name))
       .slice(0, 50).map((match) => match.item);
-  }, [items, query, selected?.id, searchText]);
+  }, [items, query, selected?.id, searchText, filterResult]);
 
   useEffect(() => {
     if (open) list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });

@@ -89,7 +89,9 @@ export function transportIcon(moveType: string, npcName = ''): string {
 
 
 export function warpIcon(npcName = ''): string {
-  return npcName.includes('Bank') ? '/minimap/mapicons/bank_npc.png' : '/minimap/mapicons/warp_npc.png';
+  if (!npcName.includes('Bank')) return '/minimap/mapicons/warp_npc.png';
+  const color = ['Gold', 'Emerald', 'Sapphire', 'Ruby'].find((color) => npcName.includes(color));
+  return `/minimap/mapicons/${color ? `${color.toLowerCase()}_` : ''}bank_npc.png`;
 }
 
 function warpLabel(npcName: string, instanceName: string): string {

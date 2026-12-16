@@ -321,7 +321,10 @@ function npcMapIcon(category: string, name: string, items: RawVendorItem[], canS
   if (items.length > 0 || category === 'Vendor') return vendorMapIcon(name, items);
   if (name === "Resurrect 'Em") return mapIcon('resurrect_em_npc.png');
   if (category === 'Location') return mapIcon('location_npc.png');
-  if (category === 'Bank' || name.includes('Bank')) return mapIcon('bank_npc.png');
+  if (category === 'Bank' || name.includes('Bank')) {
+    const color = name.includes('Bank') ? ['Gold', 'Emerald', 'Sapphire', 'Ruby'].find((color) => name.includes(color)) : undefined;
+    return mapIcon(color ? `${color.toLowerCase()}_bank_npc.png` : 'bank_npc.png');
+  }
   if (category === 'Combi') return mapIcon('combination_npc.png');
   if (category === 'Defense') return mapIcon('defense_npc.png');
   if (name === 'Guide Changer') return mapIcon('guide_changer_npc.png');

@@ -3,20 +3,27 @@ import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import ItemSearch from '../components/ItemSearch';
+import InventorySortDialog from '../components/InventorySortDialog';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
 import { emptyPlan, importPlanCsv, placeSelection, planCsv, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
+import { describePlannerDrops, matchesPlannerDropRarity, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
 import './InventoryPlanner.css';
 
 const describeItem = (item: ItemIndexEntry): string => `${item.displayType ?? item.type} Lv ${item.requiredLevel} ${item.rarity} ${item.gender}${item.obtainable ? '' : ' Unobtainable'} ${item.id}`;
 const itemHover = (item: ItemIndexEntry): string => `${item.id} ${item.name}\nLv ${item.requiredLevel} ${item.rarity} ${item.displayType ?? item.type}${item.gender === 'Male' || item.gender === 'Female' ? ` (${item.gender})` : ''}`;
 type SetChoice = { id: string; name: string; icon: string; items: string[]; count: number };
-type SearchChoice = { id: string; name: string; icon: string } & (
+type SearchChoice = PlannerDropChoice | { id: string; name: string; icon: string } & (
   { kind: 'item'; item: ItemIndexEntry } | { kind: 'set'; set: SetChoice }
 );
-const describeChoice = (choice: SearchChoice): string => choice.kind === 'item' ? describeItem(choice.item) : `Item set ${choice.set.count} items`;
+const describeChoice = (choice: SearchChoice): string => choice.kind === 'item' ? describeItem(choice.item)
+  : choice.kind === 'set' ? `Item set ${choice.set.count} items` : describePlannerDrops(choice);
+const filterChoice = (choice: SearchChoice, query: string): boolean => choice.kind !== 'drops' || matchesPlannerDropRarity(choice, query);
+const containerIcon = (id: string): string => ['gold', 'sapphire', 'emerald', 'ruby'].includes(id)
+  ? `/minimap/mapicons/${id}_bank_npc.png` : `/minimap/mapicons/${id === 'inventory' ? 'player' : 'bank_npc'}.png`;
 type Marquee = { area: string; x: number; y: number; endX: number; endY: number; additive: number[] };
 type StagingPan = { x: number; y: number; left: number; top: number; moved: boolean; pointerId?: number; index?: number };
 
@@ -51,6 +58,7 @@ function ClearSectionDialog({ name, opener, onCancel, onConfirm }: { name: strin
 }
 
 function Planner({ build, items, sets, setsError }: { build: string; items: ItemIndexEntry[]; sets: ItemSetIndexEntry[]; setsError: boolean }) {
+  const drops = useIndex<PlannerDropSource>(build, 'inventory-planner-drops');
   const containers = useMemo(() => plannerContainers(build), [build]);
   const storageKey = `inventory-planner:v1:${build}`;
   const [storageError, setStorageError] = useState(false);
@@ -62,12 +70,19 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const plan = history.present;
   const [importing, setImporting] = useState(false);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const [collapsedContainers, setCollapsedContainers] = useState<Record<string, boolean>>({});
   const headerContentId = useId();
   const [stagingLayout, setStagingLayout] = useState<'horizontal' | 'vertical'>(() => {
     try { return localStorage.getItem('inventory-planner:staging-layout') === 'horizontal' ? 'horizontal' : 'vertical'; }
     catch { return 'vertical'; }
   });
   const [clearRequest, setClearRequest] = useState<{ area: string; name: string; opener: HTMLElement } | null>(null);
+  const [sortRequest, setSortRequest] = useState<{ area: string; name: string; opener: HTMLElement } | null>(null);
+  const [sortOptions, setSortOptions] = useState<InventorySortOptions>(() => {
+    try { return restoreSortOptions(JSON.parse(localStorage.getItem('inventory-planner:sorting-options') ?? 'null')); }
+    catch { return restoreSortOptions(null); }
+  });
+  const sortGeneration = useRef(0);
   const [selection, setSelection] = useState<PlannerSelection | null>(null);
   const [dragging, setDragging] = useState<PlannerSelection | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -109,7 +124,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const searchChoices = useMemo<SearchChoice[]>(() => [
     ...items.map((item) => ({ id: `item:${item.id}`, name: item.name, icon: item.icon, kind: 'item' as const, item })),
     ...setChoices.map((set) => ({ id: `set:${set.id}`, name: set.name, icon: set.icon, kind: 'set' as const, set })),
-  ], [items, setChoices]);
+    ...plannerDropChoices(drops.rows ?? [], itemMap),
+  ], [items, setChoices, drops.rows, itemMap]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -140,6 +156,10 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     try { localStorage.setItem('inventory-planner:staging-layout', stagingLayout); } catch { /* Layout remains usable without storage. */ }
     if (stagingRef.current) { stagingRef.current.scrollLeft = 0; stagingRef.current.scrollTop = 0; }
   }, [stagingLayout]);
+
+  useEffect(() => {
+    try { localStorage.setItem('inventory-planner:sorting-options', JSON.stringify(sortOptions)); } catch { /* Sorting remains available without saved preferences. */ }
+  }, [sortOptions]);
 
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current!, planner = toolbar.parentElement!;
@@ -246,8 +266,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function add(ids: string[]) {
     if (!ids.length) { setMessage(''); return; }
     // Resolve against the latest state when a full set finishes loading.
-    setHistory((h) => ({ past: [...h.past.slice(-49), h.present], present: { ...h.present, staging: [...h.present.staging, ...ids] }, future: [] }));
+    setHistory((h) => ({ past: [...h.past.slice(-49), h.present], present: { ...h.present, staging: [...ids, ...h.present.staging] }, future: [] }));
     setSelection(null); setMessage('');
+  }
+
+  function loadFullSets(): Promise<Record<string, ItemSet>> {
+    if (!setData.current) setData.current = fetch(`/data/${build}/item-sets/0.json`).then((response) => {
+      if (!response.ok) throw new Error('Could not load sets');
+      return response.json() as Promise<Record<string, ItemSet>>;
+    }).catch((error: unknown) => { setData.current = null; throw error; });
+    return setData.current;
   }
 
   async function addSet(set: SetChoice) {
@@ -255,14 +283,29 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     setMessage('Loading set…');
     try {
       // Set indexes contain only the first five icons. Load the complete chunk for larger sets.
-      if (!setData.current) setData.current = fetch(`/data/${build}/item-sets/0.json`).then((response) => {
-        if (!response.ok) throw new Error('Could not load set');
-        return response.json() as Promise<Record<string, ItemSet>>;
-      }).catch((error: unknown) => { setData.current = null; throw error; });
-      const full = (await setData.current)[set.id];
+      const full = (await loadFullSets())[set.id];
       if (!full) throw new Error('Set unavailable');
       if (alive.current) add(full.items.map((item) => String(item.id)).filter((id) => itemMap.has(id)));
     } catch { if (alive.current) setMessage('Could not load set.'); }
+  }
+
+  function cancelSort() {
+    sortGeneration.current++; setSortRequest(null);
+  }
+
+  async function sortStorage(options: InventorySortOptions, scope: 'container' | 'all') {
+    if (!sortRequest) return;
+    const generation = ++sortGeneration.current;
+    const sets = Object.values(await loadFullSets());
+    if (!alive.current || generation !== sortGeneration.current) return;
+    const area = scope === 'all' ? 'all' : sortRequest.area;
+    setHistory((previous) => {
+      const next = sortInventoryPlan(previous.present, containers, itemMap, sets, options, area);
+      return samePlannerState(previous.present, next, itemMap) ? previous
+        : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+    });
+    setSortOptions(restoreSortOptions(options));
+    setSelection(null); setMessage(''); cancelSort();
   }
 
   function place(source: PlannerSelection, area: string, index: number) {
@@ -522,7 +565,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const selectionIndex = worn ? plannerWornOrder.indexOf(index) * 6 : area === 'inventory' ? Math.floor(index / 5) * 6 + index % 5 + 1 : index;
     const selected = selection?.area === selectionArea && selection.indices.includes(selectionIndex);
     const locations = area === 'staging' && id ? itemLocations.get(id) ?? [] : [];
-    return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${area}:${index}` ? ' is-drop-target' : ''}`}
+    return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${selectionArea}:${selectionIndex}` ? ' is-drop-target' : ''}`}
       data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? item?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
       aria-description={locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined}
       title={item ? itemHover(item) : id ?? `${label} Empty`}
@@ -536,7 +579,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       {id && (item ? <Icon src={item.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
       {locations.length > 0 && <span className="planner-item-locations" aria-hidden="true">
         {locations.map((container) => <img key={container.id} className={`planner-container-icon planner-container-icon-${container.id}`}
-          src={`/minimap/mapicons/${container.id === 'inventory' ? 'player' : 'bank_npc'}.png`} alt="" title={container.name} draggable={false} />)}
+          src={containerIcon(container.id)} alt="" title={container.name} draggable={false} />)}
       </span>}
       {worn && !id && <span className="planner-worn-label">{worn.name}</span>}
       {area === 'staging' && id && <span className="planner-staging-grip" data-staging-grip draggable aria-hidden="true" />}
@@ -585,6 +628,13 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }}>
     <header className="planner-toolbar" ref={toolbarRef} data-collapsed={headerCollapsed}>
       <div className="planner-header-controls">
+        <button type="button" className="planner-header-toggle" aria-expanded={!headerCollapsed} aria-controls={headerContentId}
+          aria-label={headerCollapsed ? 'Show planner header' : 'Hide planner header'} title={headerCollapsed ? 'Show planner header' : 'Hide planner header'}
+          onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={headerCollapsed ? 'm6 6 6 6 6-6M6 12l6 6 6-6' : 'm6 12 6-6 6 6M6 18l6-6 6 6'} />
+          </svg>
+        </button>
         <div className="planner-actions" role="group" aria-label="Planner actions">
           <button type="button" className="planner-history-button" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={undo}>
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -597,17 +647,10 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
             </svg>
           </button>
           <div className="planner-csv-actions">
-            <button type="button" className="planner-import" disabled={importing} onClick={() => importInput.current?.click()}>{importing ? 'Importing…' : 'Import CSV'}</button>
-            <button type="button" className="planner-export" onClick={exportCsv}>Export CSV</button>
+            <button type="button" className="planner-import" disabled={importing} onClick={() => importInput.current?.click()}><span>{importing ? 'Importing…' : 'Import CSV'}</span></button>
+            <button type="button" className="planner-export" onClick={exportCsv}><span>Export CSV</span></button>
           </div>
         </div>
-        <button type="button" className="planner-header-toggle" aria-expanded={!headerCollapsed} aria-controls={headerContentId}
-          aria-label={headerCollapsed ? 'Show planner header' : 'Hide planner header'} title={headerCollapsed ? 'Show planner header' : 'Hide planner header'}
-          onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}>
-          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d={headerCollapsed ? 'm6 6 6 6 6-6M6 12l6 6 6-6' : 'm6 12 6-6 6 6M6 18l6-6 6 6'} />
-          </svg>
-        </button>
       </div>
       <input ref={importInput} type="file" accept=".csv,text/csv" aria-label="Import inventory CSV" hidden onChange={(event) => {
         const file = event.currentTarget.files?.[0];
@@ -618,13 +661,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       {storageError && <p role="alert">Autosave unavailable.</p>}
       <div className="planner-header-content" id={headerContentId} hidden={headerCollapsed}>
         <div className="planner-search-row">
-          <ItemSearch label="Planner item or set" placeholder="Search items or sets…" noMatchesText="No matching items or sets."
-            items={searchChoices} describe={describeChoice} clearOnSelect onSelect={(choice) => {
+          <ItemSearch label="Planner items, sets, monster drops or racing drops" placeholder="Search items / sets / monster drops / racing drops..." noMatchesText="No matching items, sets or drops."
+            items={searchChoices} describe={describeChoice} filterResult={filterChoice} clearOnSelect onSelect={(choice) => {
               if (choice.kind === 'item') add([choice.item.id]);
-              else void addSet(choice.set);
+              else if (choice.kind === 'set') void addSet(choice.set);
+              else add(choice.items);
             }} />
         </div>
         {setsError && <p role="alert">Could not load item sets.</p>}
+        {drops.error && <p role="alert">Could not load monster or racing drops.</p>}
         <section className="planner-staging-section" aria-labelledby="planner-staging-title">
           <div className="planner-panel-heading">
             <h2 id="planner-staging-title">Staging</h2>
@@ -676,17 +721,41 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     <div className="planner-containers">
       {containers.filter((container) => container.id !== 'equipment').map((container) => <section key={container.id} className="planner-panel planner-storage" aria-labelledby={`planner-${container.id}-title`}>
         <div className="planner-panel-heading">
-          <h2 id={`planner-${container.id}-title`}>
-            <img className={`planner-container-icon planner-container-icon-${container.id}`} src={`/minimap/mapicons/${container.id === 'inventory' ? 'player' : 'bank_npc'}.png`} alt="" width={24} height={24} draggable={false} />
-            {container.name}
-          </h2>
+          <div className="planner-container-heading">
+            <button type="button" className="planner-container-toggle" aria-expanded={!collapsedContainers[container.id]}
+              aria-controls={`planner-${container.id}-grid`}
+              aria-label={`${collapsedContainers[container.id] ? 'Show' : 'Hide'} ${container.name}`}
+              title={`${collapsedContainers[container.id] ? 'Show' : 'Hide'} ${container.name}`}
+              onClick={() => {
+                setCollapsedContainers((previous) => ({ ...previous, [container.id]: !previous[container.id] }));
+                if (!collapsedContainers[container.id]) {
+                  const area = container.id === 'inventory' ? plannerInventoryCanvas : container.id;
+                  setSelection((previous) => previous?.area === area ? null : previous);
+                }
+              }}>
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={collapsedContainers[container.id] ? 'm6 6 6 6 6-6M6 12l6 6 6-6' : 'm6 12 6-6 6 6M6 18l6-6 6 6'} />
+              </svg>
+            </button>
+            <h2 id={`planner-${container.id}-title`}>
+              <img className={`planner-container-icon planner-container-icon-${container.id}`} src={containerIcon(container.id)} alt="" width={24} height={24} draggable={false} />
+              {container.name}
+            </h2>
+          </div>
           <div className="planner-panel-tools">
             <span className="muted">{plan.slots[container.id].filter(Boolean).length + (container.id === 'inventory' ? plan.slots.equipment.filter(Boolean).length : 0)}/{container.size + (container.id === 'inventory' ? plannerWornSlots.length : 0)}</span>
+            <button type="button" className="planner-sort-button" aria-label={`Auto-sort ${container.name}`} title={`Auto-sort ${container.name}`}
+              onClick={(event) => setSortRequest({ area: container.id, name: container.name, opener: event.currentTarget })}>
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 5h11M3 10h8M3 15h5M18 4v16m-4-4 4 4 4-4" />
+              </svg>
+            </button>
             {selectionButton(container.id === 'inventory' ? plannerInventoryCanvas : container.id, container.name)}
             {trashButton(container.id, container.name)}
           </div>
         </div>
-        <div className="planner-grid-scroll" role="region" aria-label={`${container.name} grid`} tabIndex={0}>
+        <div className="planner-grid-scroll" id={`planner-${container.id}-grid`} hidden={collapsedContainers[container.id]}
+          role="region" aria-label={`${container.name} grid`} tabIndex={0}>
           {container.id === 'inventory' ? <div className="planner-inventory-canvas" {...gridHandlers(plannerInventoryCanvas)}>
             {storageGrid(containers.find((area) => area.id === 'equipment')!)}
             {storageGrid(container)}
@@ -695,6 +764,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         </div>
       </section>)}
     </div>
+    {sortRequest && <InventorySortDialog name={sortRequest.name} opener={sortRequest.opener} initialOptions={sortOptions}
+      onSort={sortStorage} onCancel={cancelSort} />}
     {clearRequest && <ClearSectionDialog name={clearRequest.name} opener={clearRequest.opener}
       onCancel={() => setClearRequest(null)} onConfirm={() => {
         const { area } = clearRequest;

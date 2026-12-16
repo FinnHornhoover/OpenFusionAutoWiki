@@ -14,6 +14,7 @@ import { normalizeCombinations } from './normalize/combinations.js';
 import { buildInstanceNameIndex } from './normalize/instanceLookup.js';
 import { normalizeInfectedZones } from './normalize/infectedZones.js';
 import { normalizeInstances } from './normalize/instances.js';
+import { writeInventoryPlannerDropsIndex } from './normalize/inventoryPlannerDrops.js';
 import { normalizeItems } from './normalize/items.js';
 import { normalizeItemSets } from './normalize/itemSets.js';
 import { normalizeMissions } from './normalize/missions.js';
@@ -161,6 +162,8 @@ async function main(): Promise<void> {
     const itemSets = await normalizeItemSets(slug);
     totalItemSets += itemSets.count;
     totalItemSetItems += itemSets.itemCount;
+
+    await writeInventoryPlannerDropsIndex(slug);
 
     await writeRouteMaps(slug, ['missions', 'npcs', 'items', 'item-sets', 'codes', 'monsters', 'areas', 'instances', 'infected-zones', 'nanos']);
 
