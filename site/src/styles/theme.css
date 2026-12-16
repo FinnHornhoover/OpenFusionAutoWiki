@@ -237,6 +237,9 @@ pre {
 .home-link-card:hover::after {
   color: var(--color-link-hover);
 }
+.home-link-card-external::after { content: none; }
+.home-link-external-icon { flex: 0 0 auto; color: var(--color-text-muted); }
+.home-link-card:hover .home-link-external-icon { color: var(--color-link-hover); }
 .home-link-title {
   min-width: 0;
   font-weight: 600;
@@ -256,7 +259,7 @@ pre {
   text-align: right;
 }
 .build-nav-list {
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
 }
 
 /* Search trigger (header button) */
