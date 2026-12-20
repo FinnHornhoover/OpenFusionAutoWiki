@@ -423,6 +423,8 @@ export interface ItemIndexEntry {
   gender: string;
   contentLevel: number;
   requiredLevel: number;
+  maxStack?: number;
+  buyPrice?: number;
   obtainable: boolean;
 }
 

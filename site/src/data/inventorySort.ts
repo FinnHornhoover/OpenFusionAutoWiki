@@ -1,4 +1,4 @@
-import { plannerStorageTargets, type PlannerContainer, type PlannerState } from './inventoryPlanner';
+import { plannerAppearanceId, plannerStorageTargets, reorderPlannerItems, type PlannerContainer, type PlannerState } from './inventoryPlanner';
 import type { InventoryGroup, InventoryGroups } from './inventorySortGroups';
 import { orderTogether } from './inventoryTogetherness';
 
@@ -56,7 +56,8 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
   const options = restoreSortOptions(preferences);
   const targets = plannerStorageTargets(containers, area);
   if (!targets.length) throw new Error('Unknown sorting container.');
-  const ids = targets.flatMap((container) => state.slots[container.id].filter((id): id is string => id !== null));
+  const ids = targets.flatMap((container) => state.slots[container.id]
+    .map((_, index) => plannerAppearanceId(state, container.id, index)).filter((id): id is string => id !== null));
   if (!ids.length) return state;
   const type = (id: string) => items.get(id)?.typeId ?? Number(id.split('-')[0]);
   const subtypeCache = new Map<string, string>();
@@ -225,7 +226,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
   const result = (values: (string | null)[]): PlannerState => {
     const slots = { ...state.slots };
     targets.forEach((container, index) => { slots[container.id] = values.slice(ranges[index].start, ranges[index].end); });
-    return { ...state, slots };
+    return reorderPlannerItems(state, slots, targets.map((container) => container.id));
   };
 
   const arrange = (allowBackfill: boolean): PlannerState | null => {

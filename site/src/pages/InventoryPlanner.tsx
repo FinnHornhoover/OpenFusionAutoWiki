@@ -5,18 +5,21 @@ import Icon from '../components/Icon';
 import ItemSearch from '../components/ItemSearch';
 import InventorySortDialog from '../components/InventorySortDialog';
 import InventoryMoveDialog from '../components/InventoryMoveDialog';
+import InventoryItemDialog, { type EditablePlannerItem } from '../components/InventoryItemDialog';
+import InventoryTransferDialog from '../components/InventoryTransferDialog';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
-import { addStagingItems, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { addStagingItems, clearPlannerAreas, editPlannerItem, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
 import type { InventoryGroups } from '../data/inventorySortGroups';
 import { describePlannerDrops, matchesPlannerDropRarity, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
 import './InventoryPlanner.css';
 
 const describeItem = (item: ItemIndexEntry): string => `${item.displayType ?? item.type} Lv ${item.requiredLevel} ${item.rarity} ${item.gender}${item.obtainable ? '' : ' Unobtainable'} ${item.id}`;
-const itemHover = (item: ItemIndexEntry): string => `${item.id} ${item.name}\nLv ${item.requiredLevel} ${item.rarity} ${item.displayType ?? item.type}${item.gender === 'Male' || item.gender === 'Female' ? ` (${item.gender})` : ''}`;
+const itemHover = (item: ItemIndexEntry, stats = item): string => `${item.id} ${item.name}\nLv ${stats.requiredLevel} ${stats.rarity} ${stats.displayType ?? stats.type}${item.gender === 'Male' || item.gender === 'Female' ? ` (${item.gender})` : ''}`;
 type SetChoice = { id: string; name: string; icon: string; items: string[]; count: number; sourceOrder: boolean };
 type SearchChoice = PlannerDropChoice | { id: string; name: string; icon: string } & (
   { kind: 'item'; item: ItemIndexEntry } | { kind: 'set'; set: SetChoice }
@@ -26,8 +29,9 @@ const describeChoice = (choice: SearchChoice): string => choice.kind === 'item' 
 const filterChoice = (choice: SearchChoice, query: string): boolean => choice.kind !== 'drops' || matchesPlannerDropRarity(choice, query);
 const containerIcon = (id: string): string => ['gold', 'sapphire', 'emerald', 'ruby'].includes(id)
   ? `/minimap/mapicons/${id}_bank_npc.png` : `/minimap/mapicons/${id === 'inventory' ? 'player' : 'bank_npc'}.png`;
-type Marquee = { area: string; x: number; y: number; endX: number; endY: number; additive: number[] };
+type Marquee = { area: string; x: number; y: number; endX: number; endY: number; additive: number[]; pointerId: number; editTarget?: { index: number; opener: HTMLElement } };
 type StagingPan = { x: number; y: number; left: number; top: number; moved: boolean; pointerId?: number; index?: number; empty?: { lane: string; position: number } };
+type ItemPress = { pointerId: number; x: number; y: number; area: string; index: number; opener: HTMLElement; timer: number; opened: boolean };
 
 function ClearSectionDialog({ name, opener, onCancel, onConfirm }: { name: string; opener: HTMLElement; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -66,11 +70,13 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const [storageError, setStorageError] = useState(false);
   const [history, setHistory] = useState<{ past: PlannerState[]; present: PlannerState; future: PlannerState[] }>(() => {
     let present = emptyPlan(containers);
-    try { present = restorePlan(JSON.parse(localStorage.getItem(storageKey) ?? 'null'), containers); } catch { /* Start a usable empty plan if storage is unavailable. */ }
+    try { present = restorePlan(JSON.parse(localStorage.getItem(storageKey) ?? 'null'), containers, new Map(items.map((item) => [item.id, item])), build); } catch { /* Start a usable empty plan if storage is unavailable. */ }
     return { past: [], present, future: [] };
   });
   const plan = history.present;
-  const [importing, setImporting] = useState(false);
+  const [transferRequest, setTransferRequest] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
+  const [editRequest, setEditRequest] = useState<{ choice: EditablePlannerItem; opener: HTMLElement } | null>(null);
+  const transferGeneration = useRef(0);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [collapsedContainers, setCollapsedContainers] = useState<Record<string, boolean>>({});
   const headerContentId = useId();
@@ -95,6 +101,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const marqueeRef = useRef<Marquee | null>(null);
   const moved = useRef(false);
   const skipClick = useRef(false);
+  const itemPress = useRef<ItemPress | null>(null);
+  const suppressTouchClick = useRef(false);
   const dragPreview = useRef<HTMLCanvasElement | null>(null);
   const toolbarRef = useRef<HTMLElement>(null);
   const stagingRef = useRef<HTMLDivElement>(null);
@@ -102,7 +110,6 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const stagingPan = useRef<StagingPan | null>(null);
   const stagingTouch = useRef<StagingPan | null>(null);
   const suppressStagingClick = useRef(false);
-  const importInput = useRef<HTMLInputElement>(null);
   const setData = useRef<Promise<Record<string, ItemSet>> | null>(null);
   const sortGroups = useRef<Promise<InventoryGroups> | null>(null);
   const alive = useRef(true);
@@ -111,12 +118,12 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const locations = new Map<string, PlannerContainer[]>();
     for (const container of containers) {
       if (container.id === 'equipment') continue;
-      const ids = new Set(plan.slots[container.id].filter((id): id is string => id !== null));
-      if (container.id === 'inventory') plan.slots.equipment.forEach((id) => { if (id) ids.add(id); });
+      const ids = new Set(plan.slots[container.id].map((_, index) => plannerAppearanceId(plan, container.id, index)).filter((id): id is string => id !== null));
+      if (container.id === 'inventory') plan.slots.equipment.forEach((_, index) => { const id = plannerAppearanceId(plan, 'equipment', index); if (id) ids.add(id); });
       ids.forEach((id) => locations.set(id, [...(locations.get(id) ?? []), container]));
     }
     return locations;
-  }, [containers, plan.slots]);
+  }, [containers, plan.slots, plan.slotMetadata]);
   const canUndo = history.past.some((state) => !samePlannerState(state, plan, itemMap));
   const canRedo = history.future.some((state) => !samePlannerState(state, plan, itemMap));
   const stagingLanes = useMemo(() => plannerStagingLanes(plan.staging, itemMap, plan.stagingOffsets), [plan.staging, plan.stagingOffsets, itemMap]);
@@ -152,6 +159,42 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     document.addEventListener('dragend', finishDrag);
     return () => { alive.current = false; document.removeEventListener('dragend', finishDrag); dragPreview.current?.remove(); };
   }, []);
+
+  useEffect(() => {
+    const start = (event: globalThis.PointerEvent) => {
+      suppressTouchClick.current = false;
+      if (itemPress.current && event.pointerId !== itemPress.current.pointerId) cancelItemPress();
+    };
+    const move = (event: globalThis.PointerEvent) => {
+      const press = itemPress.current;
+      if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelItemPress();
+    };
+    const end = (event: globalThis.PointerEvent) => {
+      if (itemPress.current?.pointerId === event.pointerId) cancelItemPress();
+    };
+    const cancel = () => cancelItemPress();
+    const click = (event: globalThis.MouseEvent) => {
+      if (!suppressTouchClick.current || event.detail === 0) return;
+      suppressTouchClick.current = false; event.preventDefault(); event.stopPropagation();
+    };
+    document.addEventListener('pointerdown', start, true);
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', end, true);
+    document.addEventListener('pointercancel', end, true);
+    document.addEventListener('scroll', cancel, true);
+    document.addEventListener('visibilitychange', cancel);
+    document.addEventListener('click', click, true);
+    window.addEventListener('blur', cancel);
+    return () => {
+      cancelItemPress();
+      document.removeEventListener('pointerdown', start, true); document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', end, true); document.removeEventListener('pointercancel', end, true);
+      document.removeEventListener('scroll', cancel, true); document.removeEventListener('visibilitychange', cancel);
+      document.removeEventListener('click', click, true); window.removeEventListener('blur', cancel);
+    };
+  }, []);
+
+  useEffect(() => cancelItemPress(), [plan]);
 
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(plan)); setStorageError(false); }
@@ -278,7 +321,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function moveStaging(destination: string) {
     setHistory((previous) => {
-      const next = moveStagingItems(previous.present, containers, destination, itemMap, selection?.area === 'staging' ? selection.indices : undefined);
+      const next = moveStagingItems(previous.present, containers, destination, itemMap, selection?.area === 'staging' ? selection.indices : undefined, build);
       return next === previous.present ? previous
         : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
     });
@@ -337,7 +380,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function place(source: PlannerSelection, area: string, index: number) {
     if (area === 'staging') return;
-    const next = placeSelection(plan, source, area, index, containers, stagingPositions);
+    const next = placeSelection(plan, source, area, index, containers, stagingPositions, itemMap, build);
     if (next) commit(next);
   }
 
@@ -363,6 +406,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   function startDrag(event: DragEvent, area: string, index: number) {
+    // A stationary touch hold edits; moving first leaves native dragging available.
+    if (itemPress.current) { event.preventDefault(); return; }
     if (marqueeRef.current || (area === 'staging' && (stagingTouch.current || stagingPan.current))) { event.preventDefault(); return; }
     const source = selection?.area === area && selection.indices.includes(index) ? { ...selection, anchor: index } : { area, indices: [index], anchor: index };
     event.dataTransfer.effectAllowed = area === 'staging' ? 'copyMove' : 'move';
@@ -419,7 +464,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     event.preventDefault(); event.stopPropagation();
     if (index !== undefined && !area.startsWith('trash:') && area !== 'staging'
       && (area === 'equipment' || dragging.area === 'equipment' || area === plannerInventoryCanvas || dragging.area === plannerInventoryCanvas)
-      && !placeSelection(plan, dragging, area, index, containers, stagingPositions)) {
+      && !placeSelection(plan, dragging, area, index, containers, stagingPositions, itemMap, build)) {
       event.dataTransfer.dropEffect = 'none'; setHover(null); return;
     }
     event.dataTransfer.dropEffect = area === 'staging' && dragging.area !== 'staging' ? 'none' : !area.startsWith('trash:') && area !== 'staging' && dragging.area === 'staging' ? 'copy' : 'move';
@@ -526,7 +571,9 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       || event.clientY >= bounds.top + event.currentTarget.clientTop + event.currentTarget.clientHeight) return;
     const x = event.clientX - bounds.left + event.currentTarget.scrollLeft;
     const y = event.clientY - bounds.top + event.currentTarget.scrollTop;
-    const value = { area, x, y, endX: x, endY: y,
+    const item = area === 'staging' ? null : (event.target as HTMLElement).closest<HTMLElement>('.planner-slot[data-filled="true"]');
+    const value: Marquee = { area, x, y, endX: x, endY: y, pointerId: event.pointerId,
+      editTarget: item ? { index: Number(item.dataset.index), opener: item } : undefined,
       additive: (event.ctrlKey || event.metaKey || event.shiftKey) && selection?.area === area ? selection.indices : [] };
     event.preventDefault();
     marqueeRef.current = value; moved.current = false;
@@ -535,7 +582,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function moveMarquee(event: PointerEvent<HTMLDivElement>) {
     const start = marqueeRef.current;
-    if (!start) return;
+    if (!start || start.pointerId !== event.pointerId) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const scrollX = event.currentTarget.scrollLeft, scrollY = event.currentTarget.scrollTop;
     const next = { ...start, endX: Math.max(0, Math.min(event.clientX - bounds.left, bounds.width)) + scrollX,
@@ -553,9 +600,13 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   function endMarquee(event: PointerEvent<HTMLDivElement>) {
-    if (!marqueeRef.current) return;
+    const gesture = marqueeRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     marqueeRef.current = null; setMarquee(null);
+    if (event.type === 'pointerup' && !moved.current && gesture.editTarget) {
+      editItem(gesture.area, gesture.editTarget.index, gesture.editTarget.opener);
+    }
   }
 
   function startStagingPan(event: PointerEvent<HTMLDivElement>) {
@@ -600,8 +651,32 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     return marquee?.area === area && <span className="planner-marquee" style={{ left: Math.min(marquee.x, marquee.endX), top: Math.min(marquee.y, marquee.endY), width: Math.abs(marquee.endX - marquee.x), height: Math.abs(marquee.endY - marquee.y) }} />;
   }
 
+  function cancelItemPress() {
+    if (itemPress.current) window.clearTimeout(itemPress.current.timer);
+    itemPress.current = null;
+  }
+
+  function openItemPress(press: ItemPress) {
+    if (itemPress.current !== press || press.opened || !alive.current || !press.opener.isConnected) return;
+    window.clearTimeout(press.timer); press.opened = true; suppressTouchClick.current = true;
+    editItem(press.area, press.index, press.opener);
+  }
+
+  function startItemPress(event: PointerEvent<HTMLButtonElement>, area: string, index: number) {
+    if (area === 'staging' || event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0 || dragging) return;
+    cancelItemPress();
+    const press: ItemPress = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, area, index,
+      opener: event.currentTarget, timer: 0, opened: false };
+    itemPress.current = press;
+    press.timer = window.setTimeout(() => openItemPress(press), 450);
+  }
+
   function slot(area: string, id: string | null, index: number) {
     const item = id ? itemMap.get(id) : undefined;
+    const metadata = plannerItemMetadata(plan, area, index, itemMap, build);
+    const appearanceId = id && metadata ? combinedAppearance(id, metadata.opt) : undefined;
+    const appearance = appearanceId ? itemMap.get(appearanceId) ?? item : item;
+    const showCount = metadata && !appearanceId && ((item?.maxStack ?? 0) > 1 || metadata.opt !== 1);
     const worn = area === 'equipment' ? plannerWornSlots[index] : undefined;
     const label = area === 'staging' ? `Staging item ${index + 1}` : worn ? `Worn ${worn.name}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
     const selectionArea = area === 'inventory' || worn ? plannerInventoryCanvas : area;
@@ -609,17 +684,38 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const selected = selection?.area === selectionArea && selection.indices.includes(selectionIndex);
     const locations = area === 'staging' && id ? itemLocations.get(id) ?? [] : [];
     return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${selectionArea}:${selectionIndex}` ? ' is-drop-target' : ''}`}
-      data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? item?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
-      aria-description={locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined}
-      title={item ? itemHover(item) : id ?? `${label} Empty`}
+      data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? appearance?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
+      aria-description={area === 'staging' ? locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined
+        : metadata ? [showCount ? `Stack count ${metadata.opt}` : '', appearanceId ? `Combined item, stats: ${item?.name ?? id}` : '', expiryLabel(metadata.timeLimit)].filter(Boolean).join(', ') : undefined}
+      title={appearance ? itemHover(appearance, item ?? appearance) : id ?? `${label} Empty`}
       draggable={area !== 'staging' && Boolean(id)} onDragStart={(event) => {
         if (area === 'staging' && !(event.target as HTMLElement).closest('[data-staging-grip]')) { event.preventDefault(); return; }
         startDrag(event, selectionArea, selectionIndex);
       }} onDragEnd={finishDrag}
       onDragOver={(event) => area === 'staging' ? rejectStagingDrop(event) : allowDrop(event, selectionArea, selectionIndex)}
       onDrop={(event) => area === 'staging' ? rejectStagingDrop(event) : drop(event, selectionArea, selectionIndex)}
-      onClick={() => pick(selectionArea, selectionIndex)}>
-      {id && (item ? <Icon src={item.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
+      onPointerDown={(event) => { if (id) startItemPress(event, selectionArea, selectionIndex); }}
+      onClick={() => pick(selectionArea, selectionIndex)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if ('pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch') {
+          const press = itemPress.current;
+          if (press?.opener === event.currentTarget) openItemPress(press);
+        } else if (id && area !== 'staging' && !marqueeRef.current && event.button === 0) {
+          editItem(selectionArea, selectionIndex, event.currentTarget);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (id && area !== 'staging' && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {
+          event.preventDefault(); event.stopPropagation(); editItem(selectionArea, selectionIndex, event.currentTarget);
+        }
+      }}>
+      {id && (appearance ? <Icon src={appearance.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
+      {appearanceId && <img className="planner-combination-badge" src="/ui/combined_item_icon.png" alt="Combined" draggable={false} />}
+      {showCount && <span className="planner-stack-count">{metadata.opt}</span>}
+      {metadata && metadata.timeLimit !== 0 && <span className="planner-time-badge" title={expiryLabel(metadata.timeLimit)} aria-label="Time-limited item">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></svg>
+      </span>}
       {locations.length > 0 && <span className="planner-item-locations" aria-hidden="true">
         {locations.map((container) => <img key={container.id} className={`planner-container-icon planner-container-icon-${container.id}`}
           src={containerIcon(container.id)} alt="" title={container.name} draggable={false} />)}
@@ -655,14 +751,27 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   async function importCsv(file: File) {
-    setImporting(true); setMessage('');
-    try {
-      if (file.size > 5 * 1024 * 1024) throw new Error('CSV must be smaller than 5 MB.');
-      const next = importPlanCsv(await file.text(), containers, build, itemMap);
-      if (alive.current) { finishDrag(); commit(next); }
-    } catch (error: unknown) {
-      if (alive.current) setMessage(error instanceof Error ? error.message : 'Could not import CSV.');
-    } finally { if (alive.current) setImporting(false); }
+    const generation = transferGeneration.current;
+    if (file.size > 5 * 1024 * 1024) throw new Error('CSV must be smaller than 5 MB.');
+    const text = await file.text();
+    if (!alive.current || generation !== transferGeneration.current) return;
+    const next = importPlanCsv(text, containers, build, itemMap);
+    finishDrag(); commit(next);
+  }
+
+  function editItem(area: string, index: number, opener: HTMLElement) {
+    if (area === 'staging') return;
+    const location = plannerSlotLocation(area, index);
+    const id = location && plan.slots[location.area]?.[location.index];
+    if (!location || !id) return;
+    setEditRequest({ opener, choice: { ...location, id,
+      label: location.area === 'equipment' ? `Worn ${plannerWornSlots[location.index].name}`
+        : `${containers.find((container) => container.id === location.area)!.name} slot ${location.index + 1}`,
+      metadata: plannerItemMetadata(plan, location.area, location.index, itemMap, build)! } });
+  }
+
+  function cancelTransfer() {
+    transferGeneration.current++; setTransferRequest(null);
   }
 
   return <div className="planner" onKeyDown={(event) => {
@@ -691,16 +800,11 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
             </svg>
           </button>
           <div className="planner-csv-actions">
-            <button type="button" className="planner-import" disabled={importing} onClick={() => importInput.current?.click()}><span>{importing ? 'Importing…' : 'Import CSV'}</span></button>
-            <button type="button" className="planner-export" onClick={exportCsv}><span>Export CSV</span></button>
+            <button type="button" className="planner-import" onClick={(event) => { transferGeneration.current++; setTransferRequest({ mode: 'import', opener: event.currentTarget }); }}><span>Import</span></button>
+            <button type="button" className="planner-export" onClick={(event) => { transferGeneration.current++; setTransferRequest({ mode: 'export', opener: event.currentTarget }); }}><span>Export</span></button>
           </div>
         </div>
       </div>
-      <input ref={importInput} type="file" accept=".csv,text/csv" aria-label="Import inventory CSV" hidden onChange={(event) => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = '';
-        if (file) void importCsv(file);
-      }} />
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
       <div className="planner-header-content" id={headerContentId} hidden={headerCollapsed}>
@@ -814,6 +918,17 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         </div>
       </section>)}
     </div>
+    {editRequest && <InventoryItemDialog {...editRequest} build={build} items={items}
+      onCancel={() => setEditRequest(null)} onSave={(choice, metadata, itemId) => {
+        setHistory((previous) => {
+          if (previous.present.slots[choice.area][choice.index] !== choice.id) return previous;
+          const next = editPlannerItem(previous.present, choice.area, choice.index, metadata, itemId);
+          return samePlannerState(previous.present, next, itemMap) ? previous
+            : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+        });
+        setEditRequest(null); setMessage('');
+      }} />}
+    {transferRequest && <InventoryTransferDialog {...transferRequest} onImport={importCsv} onExport={exportCsv} onCancel={cancelTransfer} />}
     {sortRequest && <InventorySortDialog name={sortRequest.name} opener={sortRequest.opener} initialOptions={sortOptions}
       onSort={sortStorage} onCancel={cancelSort} />}
     {moveRequest && <InventoryMoveDialog containers={containers} plan={plan} selectedIndices={selection?.area === 'staging' ? selection.indices : undefined}
@@ -822,11 +937,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     {clearRequest && <ClearSectionDialog name={clearRequest.name} opener={clearRequest.opener}
       onCancel={() => setClearRequest(null)} onConfirm={() => {
         const { area } = clearRequest;
-        commit(area === 'staging' ? { ...plan, staging: [], stagingOffsets: [] } : {
-          ...plan, slots: { ...plan.slots, [area]: plan.slots[area].map(() => null),
-            ...(area === 'inventory' ? { equipment: plan.slots.equipment.map(() => null) } : {}),
-          },
-        });
+        commit(area === 'staging' ? { ...plan, staging: [], stagingOffsets: [] }
+          : clearPlannerAreas(plan, area === 'inventory' ? ['inventory', 'equipment'] : [area]));
         setClearRequest(null);
       }} />}
   </div>;
@@ -842,7 +954,7 @@ export default function InventoryPlanner() {
   return <section className="inventory-planner-page">
     <p className="breadcrumb muted"><Link to={`/${build}`}>{label}</Link></p>
     <h1>Inventory Planner</h1>
-    <p className="muted">Add items into your Staging area. Tap on items to select / deselect, then tap / drag elsewhere to place them. Right-click and drag to select an area of items.</p>
+    <p className="muted"><b>Left click / Tap:</b> Select / deselect / place item(s). <br/> <b>Right click / Long press:</b> Edit item count / combinations / expiration. <br/> <b>Right click and drag:</b> Select an area of items.</p>
     {items.loading && <p role="status">Loading items…</p>}
     {items.error && <p role="alert">Could not load items. <button type="button" className="index-control-button" onClick={() => window.location.reload()}>Reload to retry</button></p>}
     {build && items.rows && <Planner key={build} build={build} items={items.rows} sets={sets.rows ?? []} setsError={Boolean(sets.error)} />}

@@ -467,6 +467,8 @@ function indexEntry(item: Item): ItemIndexEntry {
     gender: item.gender,
     contentLevel: item.contentLevel,
     requiredLevel: item.requiredLevel,
+    maxStack: item.maxStack,
+    buyPrice: item.buyPrice,
     obtainable: item.obtainable,
   };
 }

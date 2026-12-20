@@ -89,12 +89,12 @@
 .planner-item-locations .planner-container-icon { flex: 0 0 20%; width: 20%; height: auto; aspect-ratio: 1; }
 /* FFItemRecognition centers 56px items in 64px bank slots (4px per side). */
 .planner .planner-bank-grid .planner-item-icon { position: absolute; inset: 6.25%; width: 87.5%; height: 87.5%; }
-.planner-slot[data-filled="true"] { cursor: grab; }
+.planner-slot[data-filled="true"] { cursor: grab; -webkit-touch-callout: none; }
 .planner-slot:active[data-filled="true"] { cursor: grabbing; }
 .planner .planner-slot.is-selected { outline: 2px solid #ff633d; outline-offset: -2px; box-shadow: inset 0 0 16px #ff633d66; }
 .planner .is-drop-target { outline: 2px dashed #ff633d; outline-offset: -2px; }
 .planner .planner-slot.is-drop-target { box-shadow: inset 0 0 20px #ff633d66; }
-.planner-slot-number { position: absolute; bottom: 2px; right: 4px; color: #d7e6ef; opacity: .55; font-size: clamp(.65rem, 1.5vw, 1rem); font-variant-numeric: tabular-nums; line-height: 1.2; pointer-events: none; text-shadow: 0 1px 2px #000; }
+.planner-slot-number { position: absolute; top: 2px; left: 4px; color: #d7e6ef; opacity: .55; font-size: clamp(.65rem, 1.5vw, 1rem); font-variant-numeric: tabular-nums; line-height: 1.2; pointer-events: none; text-shadow: 0 1px 2px #000; }
 .planner-slot[data-filled="true"] .planner-slot-number { opacity: .8; }
 .planner-unknown { display: grid; place-content: center; font-size: .6rem; height: 100%; overflow-wrap: anywhere; }
 .planner-worn-label { position: absolute; inset: 0; display: grid; place-items: center; padding: .25rem; color: #d7e6ef; font-size: .75rem; line-height: 1.2; text-shadow: 0 1px 2px #000; pointer-events: none; }
@@ -181,3 +181,25 @@
   .planner-toolbar .planner-staging-frame { flex: 1; min-height: 0; }
   .planner-toolbar .planner-staging { height: 100%; }
 }
+
+.planner-stack-count { position: absolute; right: 6%; bottom: 5%; max-width: 85%; overflow: hidden; color: #fff; font-size: calc(var(--planner-slot-size) / 5); font-weight: 700; line-height: 1; text-shadow: 0 1px 2px #000, 0 0 3px #000; pointer-events: none; }
+.planner-combination-badge { position: absolute; width: 39.0625%; height: 39.0625%; right: 3.125%; bottom: 3.125%; object-fit: contain; pointer-events: none; }
+/* Match the combination artwork's 19px solid body within its 25px glow image. */
+.planner-time-badge { position: absolute; left: 8%; bottom: 8%; display: grid; place-items: center; width: 29.6875%; height: 29.6875%; border-radius: 50%; background: #07101ae8; color: #ffc069; pointer-events: none; }
+.planner-time-badge svg { display: block; width: 100%; height: 100%; }
+.planner-sort-dialog input:not([type="checkbox"]) { min-width: 0; max-width: 100%; min-height: 40px; padding: .45rem .6rem; color: var(--color-text); background: var(--color-bg); border: 1px solid #426078; border-radius: var(--radius-sm); font: inherit; color-scheme: dark; }
+.planner-item-dialog form > label, .planner-edit-duration, .planner-edit-stats, .planner-transfer-dialog fieldset > label + label { margin-top: .8rem; }
+.planner-edit-preview { display: flex; align-items: center; gap: .75rem; margin-top: .8rem; }
+.planner-edit-preview > div:last-child { min-width: 0; display: grid; gap: .35rem; }
+.planner-edit-preview small, .planner-edit-expiry { color: var(--color-text-muted); }
+.planner-edit-icon { position: relative; flex: 0 0 96px; width: 96px; height: 96px; background: url('/ui/inv_empty.png') center / 100% 100% no-repeat; }
+.planner-edit-icon > .icon { display: block; width: 100%; height: 100%; }
+.planner-edit-icon-bank { background-image: url('/ui/bank_empty.png'); }
+.planner-edit-icon-bank > .icon { position: absolute; inset: 6.25%; width: 87.5%; height: 87.5%; }
+.planner-edit-duration { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .75rem; }
+.planner-edit-expiry, .planner-edit-expired { display: block; margin-top: .65rem; }
+.planner-edit-expired { color: #ffc069; }
+.planner-item-dialog .combination-picker { min-width: 0; }
+.planner-edit-stats > span { display: block; margin-bottom: .35rem; font-size: .85rem; }
+.planner-item-dialog .combination-picker-clearable > input { width: 100%; padding-right: 2.75rem; }
+.planner-item-dialog .combination-clear { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; background: transparent; }

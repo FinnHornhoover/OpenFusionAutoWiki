@@ -6,6 +6,7 @@ interface Props<T extends SearchItem> {
   items: T[];
   selected?: T;
   onSelect: (item: T) => void;
+  onClear?: () => void;
   describe: (item: T) => string;
   searchText?: (item: T) => string;
   filterResult?: (item: T, query: string) => boolean;
@@ -15,11 +16,12 @@ interface Props<T extends SearchItem> {
   noMatchesText?: string;
 }
 
-export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, describe, searchText = describe, filterResult, label, clearOnSelect = false, placeholder = 'Search items', noMatchesText = 'No matching items.' }: Props<T>) {
+export default function ItemSearch<T extends SearchItem>({ items, selected, onSelect, onClear, describe, searchText = describe, filterResult, label, clearOnSelect = false, placeholder = 'Search items', noMatchesText = 'No matching items.' }: Props<T>) {
   const [query, setQuery] = useState(selected?.name ?? '');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const matches = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -39,15 +41,15 @@ export default function ItemSearch<T extends SearchItem>({ items, selected, onSe
     setOpen(false);
     onSelect(item);
   };
-  return <div className="combination-picker" onBlur={(event) => {
+  return <div className={`combination-picker${onClear ? ' combination-picker-clearable' : ''}`} onBlur={(event) => {
     if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setQuery(clearOnSelect ? '' : selected?.name ?? ''); }
   }}>
-    <input role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}
+    <input ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}
       aria-controls={`${id}-options`} aria-activedescendant={open && matches[active] ? `${id}-${matches[active].id}` : undefined}
       autoComplete="off" placeholder={placeholder} value={query}
-      onFocus={() => { setQuery(''); setActive(0); setOpen(true); }}
+      onFocus={() => { if (!onClear) setQuery(''); setActive(0); setOpen(true); }}
       onClick={() => setOpen(true)}
-      onChange={(event) => { setQuery(event.target.value); setActive(0); setOpen(true); }}
+      onChange={(event) => { setQuery(event.target.value); setActive(0); setOpen(!onClear || Boolean(event.target.value.trim())); if (!event.target.value.trim()) onClear?.(); }}
       onKeyDown={(event) => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault(); setOpen(true);
@@ -55,6 +57,12 @@ export default function ItemSearch<T extends SearchItem>({ items, selected, onSe
         } else if (event.key === 'Enter' && open && matches[active]) { event.preventDefault(); choose(matches[active]); }
         else if (event.key === 'Escape') { setOpen(false); setQuery(clearOnSelect ? '' : selected?.name ?? ''); }
       }} />
+    {onClear && (selected || query) && <button type="button" className="combination-clear" aria-label={`Clear ${label.toLowerCase()}`}
+      onMouseDown={(event) => event.preventDefault()} onClick={() => {
+        setQuery(''); setActive(0); onClear(); input.current?.focus({ preventScroll: true }); setOpen(false);
+      }}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
+    </button>}
     {open && <div className="combination-options" id={`${id}-options`} role="listbox" aria-label={`Matching ${label.toLowerCase()}`} ref={list}>
       {matches.map((item, index) => <button type="button" role="option" tabIndex={-1} id={`${id}-${item.id}`}
         aria-selected={selected?.id === item.id} data-active={active === index} key={item.id}

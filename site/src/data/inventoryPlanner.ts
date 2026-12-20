@@ -1,5 +1,7 @@
+import { combinedAppearance, defaultItemMetadata, encodeTimeLimit, itemInteger, parseTimeLimit, restoreItemMetadata, sameItemMetadata, type PlannerItemMetadata } from './inventoryItemMetadata';
+
 export interface PlannerContainer { id: string; name: string; columns: number; size: number }
-export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]> }
+export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]> }
 export interface PlannerSelection { area: string; indices: number[]; anchor: number }
 export interface StagingLane { id: string; name: string; indices: number[]; cells: (number | null)[] }
 export interface PlannerPoint { x: number; y: number }
@@ -21,7 +23,7 @@ export const plannerWornSlots = [
 export const plannerWornOrder: readonly number[] = [4, 5, 6, 1, 2, 3, 0, 7, 8];
 export const plannerInventoryCanvas = 'inventory-canvas';
 
-function slotLocation(area: string, index: number): { area: string; index: number } | undefined {
+export function plannerSlotLocation(area: string, index: number): { area: string; index: number } | undefined {
   if (area !== plannerInventoryCanvas) return { area, index };
   const column = index % 6, row = Math.floor(index / 6);
   if (column) return { area: 'inventory', index: row * 5 + column - 1 };
@@ -33,9 +35,68 @@ export function plannerAreaItems(state: PlannerState, area: string): (string | n
   if (area === 'staging') return state.staging;
   if (area !== plannerInventoryCanvas) return state.slots[area];
   return Array.from({ length: 60 }, (_, index) => {
-    const location = slotLocation(area, index);
+    const location = plannerSlotLocation(area, index);
     return location ? state.slots[location.area][location.index] ?? null : null;
   });
+}
+
+export function plannerItemMetadata(state: PlannerState, area: string, index: number, items?: ReadonlyMap<string, unknown>, build = ''): PlannerItemMetadata | undefined {
+  if (area === 'staging') return undefined;
+  const location = plannerSlotLocation(area, index);
+  const id = location && state.slots[location.area]?.[location.index];
+  return id && location ? state.slotMetadata?.[location.area]?.[location.index] ?? defaultItemMetadata(id, items, build) : undefined;
+}
+
+export function plannerAppearanceId(state: PlannerState, area: string, index: number): string | null {
+  if (area === 'staging') return state.staging[index] ?? null;
+  const location = plannerSlotLocation(area, index);
+  const id = location && state.slots[location.area]?.[location.index];
+  return id && location ? combinedAppearance(id, state.slotMetadata?.[location.area]?.[location.index]?.opt ?? 1) ?? id : null;
+}
+
+export function editPlannerItem(state: PlannerState, area: string, index: number, metadata: PlannerItemMetadata, itemId?: string): PlannerState {
+  const location = plannerSlotLocation(area, index);
+  const currentId = location && state.slots[location.area]?.[location.index];
+  if (area === 'staging' || !location || !currentId || !restoreItemMetadata(metadata)) return state;
+  const nextId = itemId ?? currentId;
+  if (!/^\d+-\d+$/.test(nextId) || nextId.split('-')[0] !== currentId.split('-')[0]) return state;
+  const values = [...(state.slotMetadata?.[location.area] ?? state.slots[location.area].map(() => null))];
+  values[location.index] = metadata;
+  const slots = nextId === currentId ? state.slots : { ...state.slots,
+    [location.area]: state.slots[location.area].map((id, slot) => slot === location.index ? nextId : id) };
+  return { ...state, slots, slotMetadata: { ...state.slotMetadata, [location.area]: values } };
+}
+
+/** Restore complete item instances from a layout sorted by appearance, retaining duplicate order. */
+export function reorderPlannerItems(state: PlannerState, layout: PlannerState['slots'], areas: readonly string[]): PlannerState {
+  const queues = new Map<string, { values: { id: string; metadata: PlannerItemMetadata | null }[]; index: number }>();
+  areas.forEach((area) => state.slots[area].forEach((id, index) => {
+    if (!id) return;
+    const appearance = plannerAppearanceId(state, area, index)!;
+    let queue = queues.get(appearance);
+    if (!queue) { queue = { values: [], index: 0 }; queues.set(appearance, queue); }
+    queue.values.push({ id, metadata: state.slotMetadata?.[area]?.[index] ?? null });
+  }));
+  const slots = { ...state.slots }, slotMetadata = state.slotMetadata && { ...state.slotMetadata };
+  areas.forEach((area) => {
+    const instances = layout[area].map((appearance) => {
+      if (!appearance) return null;
+      const queue = queues.get(appearance)!;
+      return queue.values[queue.index++];
+    });
+    slots[area] = instances.map((instance) => instance?.id ?? null);
+    if (slotMetadata) slotMetadata[area] = instances.map((instance) => instance?.metadata ?? null);
+  });
+  return { ...state, slots, ...(slotMetadata ? { slotMetadata } : {}) };
+}
+
+export function clearPlannerAreas(state: PlannerState, areas: readonly string[]): PlannerState {
+  const slots = { ...state.slots }, slotMetadata = state.slotMetadata && { ...state.slotMetadata };
+  for (const area of areas) {
+    slots[area] = state.slots[area].map(() => null);
+    if (slotMetadata) slotMetadata[area] = slots[area].map(() => null);
+  }
+  return { ...state, slots, ...(slotMetadata ? { slotMetadata } : {}) };
 }
 
 function fitsWornSlot(index: number, id: string): boolean {
@@ -136,7 +197,8 @@ export function samePlannerState(a: PlannerState, b: PlannerState, items: Readon
   const areas = Object.keys(a.slots);
   if (areas.length !== Object.keys(b.slots).length || areas.some((area) => {
     const other = b.slots[area];
-    return !other || a.slots[area].length !== other.length || a.slots[area].some((id, index) => id !== other[index]);
+    return !other || a.slots[area].length !== other.length || a.slots[area].some((id, index) => id !== other[index]
+      || id !== null && !sameItemMetadata(plannerItemMetadata(a, area, index, items, 'gold' in a.slots ? 'retrobution' : '')!, plannerItemMetadata(b, area, index, items, 'gold' in b.slots ? 'retrobution' : '')!));
   })) return false;
   if (a.stagingOffsets === b.stagingOffsets && a.staging.every((id, index) => id === b.staging[index])) return true;
   // Interleaving between different type lanes is invisible; only order within a lane matters.
@@ -174,37 +236,42 @@ export function plannerStorageTargets(containers: readonly PlannerContainer[], a
     : storage.filter((container) => container.id === area);
 }
 
-export function moveStagingItems(state: PlannerState, containers: readonly PlannerContainer[], area: string, items: ReadonlyMap<string, { typeId: number }>, selectedIndices?: readonly number[]): PlannerState {
+export function moveStagingItems(state: PlannerState, containers: readonly PlannerContainer[], area: string, items: ReadonlyMap<string, { typeId: number }>, selectedIndices?: readonly number[], build = ''): PlannerState {
   // Use the visible lane order, retaining each lane's item order in either layout.
   const selected = new Set(selectedIndices?.filter((index) => state.staging[index]));
   const indices = plannerStagingLanes(state.staging, items, state.stagingOffsets).flatMap((lane) => lane.indices)
     .filter((index) => !selected.size || selected.has(index));
   const slots = { ...state.slots };
+  const slotMetadata = { ...state.slotMetadata };
   let moved = 0;
   for (const container of plannerStorageTargets(containers, area)) {
     if (moved === indices.length) break;
     const values = [...state.slots[container.id]];
+    const metadata = [...(state.slotMetadata?.[container.id] ?? values.map(() => null))];
     const before = moved;
     for (let index = 0; index < values.length && moved < indices.length; index++) {
-      if (values[index] === null) values[index] = state.staging[indices[moved++]];
+      if (values[index] === null) {
+        values[index] = state.staging[indices[moved++]];
+        metadata[index] = defaultItemMetadata(values[index]!, items, build);
+      }
     }
-    if (moved > before) slots[container.id] = values;
+    if (moved > before) { slots[container.id] = values; slotMetadata[container.id] = metadata; }
   }
   if (!moved) return state;
   const placed = new Set(indices.slice(0, moved));
   const offsets = stagingCellOffsets(state.staging, items, state.stagingOffsets);
   const staging = state.staging.filter((_, index) => !placed.has(index));
-  return { ...state, slots, staging, stagingOffsets: stagingCellOffsets(staging, items, offsets.filter((_, index) => !placed.has(index))) };
+  return { ...state, slots, slotMetadata, staging, stagingOffsets: stagingCellOffsets(staging, items, offsets.filter((_, index) => !placed.has(index))) };
 }
 
-export function restorePlan(value: unknown, containers: PlannerContainer[]): PlannerState {
+export function restorePlan(value: unknown, containers: PlannerContainer[], items?: ReadonlyMap<string, unknown>, build = ''): PlannerState {
   const empty = emptyPlan(containers);
   if (!value || typeof value !== 'object') return empty;
   const saved = value as Partial<PlannerState>;
   const itemId = (v: unknown): v is string => typeof v === 'string' && /^\d+-\d+$/.test(v);
   const entries = Array.isArray(saved.staging) ? saved.staging.map((id, index) => ({ id, offset: saved.stagingOffsets?.[index] ?? NaN })).filter((entry) => itemId(entry.id)) : [];
   const staging = entries.map((entry) => entry.id);
-  return {
+  const restored: PlannerState = {
     staging,
     ...(Array.isArray(saved.stagingOffsets) ? { stagingOffsets: stagingCellOffsets(staging, new Map(), entries.map((entry) => entry.offset)) } : {}),
     slots: Object.fromEntries(containers.map((c) => [c.id, empty.slots[c.id].map((_, i) => {
@@ -212,6 +279,14 @@ export function restorePlan(value: unknown, containers: PlannerContainer[]): Pla
       return itemId(id) && (c.id !== 'equipment' || fitsWornSlot(i, id)) ? id : null;
     })])),
   };
+  const slotMetadata: NonNullable<PlannerState['slotMetadata']> = {};
+  for (const container of containers) {
+    const values = restored.slots[container.id].map((id, index) => id ? restoreItemMetadata(saved.slotMetadata?.[container.id]?.[index])
+      ?? (items ? defaultItemMetadata(id, items, build) : null) : null);
+    if (values.some(Boolean)) slotMetadata[container.id] = values;
+  }
+  if (Object.keys(slotMetadata).length) restored.slotMetadata = slotMetadata;
+  return restored;
 }
 
 export function removeSelection(state: PlannerState, selection: PlannerSelection): PlannerState {
@@ -222,17 +297,22 @@ export function removeSelection(state: PlannerState, selection: PlannerSelection
     return { ...state, staging, stagingOffsets: stagingCellOffsets(staging, new Map(), offsets.filter((_, i) => !indices.has(i))) };
   }
   const slots = { ...state.slots };
+  const slotMetadata = state.slotMetadata && { ...state.slotMetadata };
   indices.forEach((index) => {
-    const location = slotLocation(selection.area, index);
+    const location = plannerSlotLocation(selection.area, index);
     if (!location) return;
     if (slots[location.area] === state.slots[location.area]) slots[location.area] = [...slots[location.area]];
     slots[location.area][location.index] = null;
+    if (slotMetadata?.[location.area]) {
+      if (slotMetadata[location.area] === state.slotMetadata![location.area]) slotMetadata[location.area] = [...slotMetadata[location.area]];
+      slotMetadata[location.area][location.index] = null;
+    }
   });
-  return { ...state, slots };
+  return { ...state, slots, ...(slotMetadata ? { slotMetadata } : {}) };
 }
 
 /** Place fitting offsets; staging copies, while grid moves retain displaced items. */
-export function placeSelection(state: PlannerState, selection: PlannerSelection, target: string, index: number, containers: PlannerContainer[], stagingPositions?: ReadonlyMap<number, PlannerPoint>): PlannerState | null {
+export function placeSelection(state: PlannerState, selection: PlannerSelection, target: string, index: number, containers: PlannerContainer[], stagingPositions?: ReadonlyMap<number, PlannerPoint>, items?: ReadonlyMap<string, unknown>, build = ''): PlannerState | null {
   const source = plannerAreaItems(state, selection.area);
   const indices = [...new Set(selection.indices)].filter((i) => source[i]).sort((a, b) => a - b);
   if (!indices.length) return null;
@@ -271,47 +351,56 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
   });
   const fitted = indices.map((from, i) => ({ from, to: positions[i] })).filter(({ from, to }) => {
     if (to < 0 || to >= destination.size) return false;
-    const location = slotLocation(target, to);
+    const location = plannerSlotLocation(target, to);
     return location && (location.area !== 'equipment' || fitsWornSlot(location.index, source[from]!));
   });
   if (!fitted.length || new Set(fitted.map(({ to }) => to)).size !== fitted.length) return null;
   const slots = { ...state.slots };
+  const slotMetadata = { ...state.slotMetadata };
   const key = (location: { area: string; index: number }) => `${location.area}:${location.index}`;
-  const write = (location: { area: string; index: number }, id: string | null) => {
+  const write = (location: { area: string; index: number }, id: string | null, metadata: PlannerItemMetadata | null = null) => {
     if (slots[location.area] === state.slots[location.area]) slots[location.area] = [...slots[location.area]];
     slots[location.area][location.index] = id;
+    if (slotMetadata[location.area] === state.slotMetadata?.[location.area] || !slotMetadata[location.area]) slotMetadata[location.area] = [...(slotMetadata[location.area] ?? slots[location.area].map(() => null))];
+    slotMetadata[location.area][location.index] = metadata;
   };
   if (origin) {
-    const origins = fitted.map(({ from }) => slotLocation(origin.id, from)!);
-    const destinations = fitted.map(({ to }) => slotLocation(target, to)!);
+    const origins = fitted.map(({ from }) => plannerSlotLocation(origin.id, from)!);
+    const destinations = fitted.map(({ to }) => plannerSlotLocation(target, to)!);
     origins.forEach((location) => write(location, null));
-    const displaced = destinations.map((location) => slots[location.area][location.index]).filter((id): id is string => id !== null);
+    const displaced = destinations.flatMap((location) => {
+      const id = slots[location.area][location.index];
+      return id ? [{ id, metadata: slotMetadata[location.area]?.[location.index] ?? defaultItemMetadata(id, items, build) }] : [];
+    });
     const destinationKeys = new Set(destinations.map(key));
     const vacancies = origins.filter((location) => !destinationKeys.has(key(location)));
-    displaced.forEach((id, i) => write(vacancies[i], id));
+    displaced.forEach(({ id, metadata }, i) => write(vacancies[i], id, metadata));
   }
-  fitted.forEach(({ from, to }) => write(slotLocation(target, to)!, source[from]!));
+  fitted.forEach(({ from, to }) => write(plannerSlotLocation(target, to)!, source[from]!,
+    origin ? plannerItemMetadata(state, selection.area, from, items, build)! : defaultItemMetadata(source[from]!, items, build)));
   // A swap out of a worn slot must not leave an incompatible displaced item in it.
   if (slots.equipment?.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
-  return { ...state, slots };
+  return { ...state, slots, slotMetadata };
 }
 
 export function planCsv(state: PlannerState, containers: PlannerContainer[], build: string, items: ReadonlyMap<string, { name: string }>): string {
   const quote = (value: string | number): string => {
     const text = String(value);
     // Prevent spreadsheet formulas in item names supplied by future data builds.
-    return `"${text.replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""')}"`;
+    return `"${(typeof value === 'string' ? text.replace(/^[=+@\-\t\r]/, "'$&") : text).replaceAll('"', '""')}"`;
   };
-  const rows: (string | number)[][] = [['Build', 'Container', 'Slot', 'Row', 'Column', 'Item ID', 'Item name']];
+  const rows: (string | number)[][] = [['Build', 'Container', 'Slot', 'Row', 'Column', 'Item ID', 'Item name', 'Opt', 'TimeLimit']];
   for (const container of containers) {
     state.slots[container.id].forEach((id, i) => rows.push([
       build, container.name, i + 1, Math.floor(i / container.columns) + 1, i % container.columns + 1, id ?? '', id ? items.get(id)?.name ?? id : '',
+      id ? plannerItemMetadata(state, container.id, i, items, build)!.opt : '',
+      id ? encodeTimeLimit(plannerItemMetadata(state, container.id, i, items, build)!.timeLimit) : '',
     ]));
   }
   const stagingLanes = plannerStagingLanes(state.staging, new Map(), state.stagingOffsets);
   const offsets = stagingCellOffsets(state.staging, new Map(), state.stagingOffsets);
   const laneIndices = new Map(stagingLanes.flatMap((lane, index) => lane.indices.map((item) => [item, index + 1] as const)));
-  state.staging.forEach((id, i) => rows.push([build, 'Staging', i + 1, offsets[i] + 1, laneIndices.get(i)!, id, items.get(id)?.name ?? id]));
+  state.staging.forEach((id, i) => rows.push([build, 'Staging', i + 1, offsets[i] + 1, laneIndices.get(i)!, id, items.get(id)?.name ?? id, '', '']));
   return '\uFEFF' + rows.map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }
 
@@ -382,7 +471,26 @@ export function importPlanCsv(text: string, containers: PlannerContainer[], buil
     const id = cell('item id');
     if (id && (!/^\d+-\d+$/.test(id) || !items.has(id))) fail(`Unknown item ID: ${id}.`);
     if (id && container?.id === 'equipment' && !fitsWornSlot(slot - 1, id)) fail(`Item does not fit the ${plannerWornSlots[slot - 1].name} slot.`);
-    if (container) next.slots[container.id][slot - 1] = id || null;
+    const metadataCell = (name: string) => columns.has(name) ? cell(name) : '';
+    const opt = metadataCell('opt'), timeLimit = metadataCell('timelimit');
+    if ((!container || !id) && (opt || timeLimit)) fail('Item metadata requires a filled worn, inventory or bank slot.');
+    if (container) {
+      next.slots[container.id][slot - 1] = id || null;
+      if (id) {
+        const metadata = defaultItemMetadata(id, items, build);
+        if (opt) {
+          if (!/^-?\d+$/.test(opt) || !itemInteger(Number(opt))) fail('Opt must be a 32-bit integer.');
+          metadata.opt = Number(opt);
+        }
+        if (timeLimit) {
+          try { metadata.timeLimit = parseTimeLimit(timeLimit); }
+          catch (error) { fail(error instanceof Error ? error.message : 'Invalid TimeLimit.'); }
+        }
+        next.slotMetadata ??= {};
+        next.slotMetadata[container.id] ??= next.slots[container.id].map(() => null);
+        next.slotMetadata[container.id][slot - 1] = metadata;
+      }
+    }
     else if (id) {
       staging.set(slot, id);
       if (columns.has('row') && cell('row')) {
