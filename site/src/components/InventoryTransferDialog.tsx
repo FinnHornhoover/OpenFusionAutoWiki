@@ -113,9 +113,15 @@ export default function InventoryTransferDialog({ mode, opener, build, items, pl
         {format === 'csv' ? mode === 'import' && <label>CSV file<input key="csv" type="file" accept=".csv,text/csv" aria-label="Import inventory CSV"
           onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(''); }} /></label>
           : <>
+            {mode === 'import' && <small className="planner-database-note">Make sure your server is stopped.</small>}
+            {mode === 'export' && <ol className="planner-database-note planner-database-instructions">
+              <li>Make sure your server is stopped.</li>
+              <li>Back up your database.db.</li>
+              <li>Select your database.db and the player you're exporting to.</li>
+              <li>Export, and replace your database.db with the file you downloaded.</li>
+            </ol>}
             <label>Database file<input key="database" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/x-sqlite3" aria-label="Server database file"
               onChange={(event) => { const file = event.target.files?.[0]; if (file) void loadDatabase(file); }} /></label>
-            <small className="planner-database-note">Use a database saved while the server is stopped. Export downloads an edited copy.</small>
             {loading && <p role="status">Opening database…</p>}
             {info && <small className="planner-database-note">{info.protocolLabel} / {info.playerCount} players{!info.exactBuildKnown ? ' / Exact beta build is not stored.' : ''}</small>}
             <div className="planner-database-player">

@@ -204,6 +204,8 @@
 .planner-item-dialog .combination-picker-clearable > input { width: 100%; padding-right: 2.75rem; }
 .planner-item-dialog .combination-clear { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; background: transparent; }
 .planner-database-note { display: block; margin-top: .65rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.planner-database-instructions { padding-left: 1.4rem; margin-bottom: .8rem; font-size: .85rem; }
+.planner-database-instructions li + li { margin-top: .35rem; }
 .planner-database-player { margin-top: .8rem; }
 .planner-database-player > label { margin-bottom: .35rem; }
 .planner-database-player input { width: 100%; }
