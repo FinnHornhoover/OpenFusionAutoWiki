@@ -118,11 +118,13 @@
 .planner-sort-dialog h3 { margin: 1.25rem 0 .75rem; font-size: 1rem; }
 .planner-sort-dialog fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .planner-sort-dialog label { display: grid; gap: .35rem; font-size: .85rem; }
+.planner-sort-dialog .planner-sort-spaces { display: flex; align-items: center; gap: .5rem; margin-top: .9rem; min-height: 36px; cursor: pointer; }
+.planner-sort-spaces input { width: 18px; height: 18px; margin: 0; accent-color: var(--color-accent); }
 .planner-sort-dialog select { min-width: 0; min-height: 44px; }
 .planner-sort-dialog button { min-width: 0; min-height: 44px; padding: .5rem .6rem; font: inherit; color: var(--color-text); background: var(--color-bg); border: 1px solid #426078; border-radius: var(--radius-sm); }
 .planner-sort-dialog button { cursor: pointer; }
 .planner-sort-dialog button:hover:not(:disabled) { border-color: var(--color-accent); }
-.planner-sort-dialog :is(button, select):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.planner-sort-dialog :is(button, select, input):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .planner-sort-dialog :disabled { opacity: .4; cursor: default; }
 .planner-sort-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .75rem; }
 .planner-sort-rule { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }

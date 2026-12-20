@@ -47,14 +47,14 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
     if (busy) return;
     setBusy(true); setError('');
     try { await onSort(options, scope); }
-    catch { if (alive.current) setError('Could not load item sets. Try again.'); }
+    catch { if (alive.current) setError('Could not load sorting groups. Try again.'); }
     finally { if (alive.current) setBusy(false); }
   };
   return createPortal(<dialog ref={dialog} className="planner-sort-dialog" aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onCancel(); }} onKeyDown={(event) => {
       event.stopPropagation();
       if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
-      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)');
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)');
       const first = controls[0], last = controls[controls.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === event.currentTarget)) {
         event.preventDefault(); last?.focus();
@@ -73,6 +73,8 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
           {ruleFields('primary', 'Sort first by')}
           {ruleFields('secondary', 'Then by')}
         </div>
+        <label className="planner-sort-spaces"><input type="checkbox" checked={options.leaveSpaceForMissing}
+          onChange={(event) => setOptions((previous) => ({ ...previous, leaveSpaceForMissing: event.target.checked }))} />Leave space for missing items</label>
         <h3>Block order</h3>
         <ol className="planner-sort-blocks">
           {options.blocks.map((block, index) => <li key={block.id}>

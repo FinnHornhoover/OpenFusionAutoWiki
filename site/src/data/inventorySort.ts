@@ -1,4 +1,6 @@
 import { plannerStorageTargets, type PlannerContainer, type PlannerState } from './inventoryPlanner';
+import type { InventoryGroup, InventoryGroups } from './inventorySortGroups';
+import { orderTogether } from './inventoryTogetherness';
 
 export type SortBlock = 'armor' | 'weapons' | 'accessories' | 'vehicles' | 'other';
 export type SortOrientation = 'horizontal' | 'vertical';
@@ -8,9 +10,9 @@ export interface InventorySortOptions {
   blocks: { id: SortBlock; orientation: SortOrientation }[];
   primary: SortRule;
   secondary: SortRule;
+  leaveSpaceForMissing: boolean;
 }
-export interface SortItem { id: string; name: string; typeId: number; requiredLevel: number; rarity: string }
-export interface SortSet { id: number; items: readonly { id: string | number }[] }
+export interface SortItem { id: string; name: string; typeId: number; requiredLevel: number; rarity: string; weaponType?: string; displayType?: string }
 
 export const sortBlockNames: Record<SortBlock, string> = {
   armor: 'Armor', weapons: 'Weapons', accessories: 'Accessories', vehicles: 'Vehicles', other: 'Other',
@@ -31,13 +33,16 @@ export function restoreSortOptions(value: unknown): InventorySortOptions {
     key: input && keys.includes(input.key) ? input.key : fallback,
     direction: input?.direction === 'descending' ? 'descending' : 'ascending',
   });
-  return { blocks, primary: rule(saved.primary, 'level'), secondary: rule(saved.secondary, 'rarity') };
+  return { blocks, primary: rule(saved.primary, 'level'), secondary: rule(saved.secondary, 'rarity'), leaveSpaceForMissing: saved.leaveSpaceForMissing === true };
 }
 
 type Member = { id: string; position: number };
-type Unit = { members: Member[]; span: number; fixed: boolean; loose: boolean; weaponFive: boolean; phase: number };
-type Family = { id: number; armor: boolean; weapons: string[] };
+type Kind = 'armorTuple' | 'armorOther' | 'weapon' | 'other' | 'loose';
+type Unit = { members: Member[]; span: number; loose: boolean; kind: Kind; setId: number; phase: number; collections?: readonly number[]; model?: string };
 const rarityOrder = new Map(['Common', 'Uncommon', 'Rare', 'Ultra Rare', 'Amazing!'].map((name, index) => [name, index]));
+const typeOrder = [4, 5, 6, 10, 9, 7];
+const typeRank = (type: number) => typeOrder.includes(type) ? typeOrder.indexOf(type) : typeOrder.length + type;
+const weaponSubtypeOrder = ['thrown', 'pistol', 'rifle', 'shattergun', 'rocket', 'melee'];
 
 function blockFor(type: number): SortBlock {
   if (type >= 1 && type <= 3) return 'armor';
@@ -46,14 +51,28 @@ function blockFor(type: number): SortBlock {
   return type === 10 ? 'vehicles' : 'other';
 }
 
-/** Set-aware packing. Worn items and staging are deliberately outside the sortable storage. */
-export function sortInventoryPlan(state: PlannerState, containers: readonly PlannerContainer[], items: ReadonlyMap<string, SortItem>, sets: readonly SortSet[], preferences: InventorySortOptions, area: string | 'all'): PlannerState {
+/** Pack prepared sequences. Staging and worn items remain outside sortable storage. */
+export function sortInventoryPlan(state: PlannerState, containers: readonly PlannerContainer[], items: ReadonlyMap<string, SortItem>, groups: InventoryGroups, preferences: InventorySortOptions, area: string | 'all'): PlannerState {
   const options = restoreSortOptions(preferences);
   const targets = plannerStorageTargets(containers, area);
   if (!targets.length) throw new Error('Unknown sorting container.');
   const ids = targets.flatMap((container) => state.slots[container.id].filter((id): id is string => id !== null));
   if (!ids.length) return state;
   const type = (id: string) => items.get(id)?.typeId ?? Number(id.split('-')[0]);
+  const subtypeCache = new Map<string, string>();
+  const subtype = (id: string) => {
+    const cached = subtypeCache.get(id);
+    if (cached !== undefined) return cached;
+    const item = items.get(id);
+    const label = [item?.weaponType, item?.displayType].map((value) => value?.trim().toLowerCase())
+      .find((value) => value && value !== 'none' && value !== 'weapon') ?? '';
+    subtypeCache.set(id, label); return label;
+  };
+  const compareSubtype = (a: string, b: string) => {
+    const first = subtype(a), second = subtype(b);
+    const rank = (label: string) => weaponSubtypeOrder.includes(label) ? weaponSubtypeOrder.indexOf(label) : weaponSubtypeOrder.length;
+    return rank(first) - rank(second) || first.localeCompare(second);
+  };
   const compareId = (a: string, b: string) => {
     const [at, ai] = a.split('-').map(Number), [bt, bi] = b.split('-').map(Number);
     return at - bt || ai - bi || a.localeCompare(b);
@@ -68,98 +87,102 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     return rule.direction === 'descending' ? -difference : difference;
   };
   const compare = (a: string, b: string) => compareRule(a, b, options.primary) || compareRule(a, b, options.secondary) || compareId(a, b);
-  const families = new Map<string, Family>();
-  for (const set of [...sets].sort((a, b) => a.id - b.id)) {
-    const members = [...new Set(set.items.map((item) => String(item.id)))];
-    const types = new Set(members.map(type));
-    const family: Family = { id: set.id, armor: [1, 2, 3].every((id) => types.has(id)), weapons: members.filter((id) => type(id) === 0).sort(compare) };
-    members.forEach((id) => { if (!families.has(id)) families.set(id, family); });
-  }
-  const grouped = new Map<SortBlock, string[]>(blockIds.map((id) => [id, []]));
-  ids.forEach((id) => grouped.get(blockFor(type(id)))!.push(id));
-  const sequence = (values: string[], length: number, phase = 0, loose = true): Unit[] => {
-    const units: Unit[] = [];
-    for (let start = 0; start < values.length; start += length) {
-      const members = values.slice(start, start + length).map((id, position) => ({ id, position }));
-      units.push({ members, span: members.length, fixed: false, loose, weaponFive: false, phase });
-    }
-    return units;
-  };
-  const makeUnits = (block: SortBlock, orientation: SortOrientation): Unit[] => {
-    const values = grouped.get(block)!;
-    if (block !== 'armor' && block !== 'weapons') {
-      const ranks = new Map([4, 5, 6, 10, 9, 7].map((id, index) => [id, index]));
-      const types = [...new Set(values.map(type))].sort((a, b) => (ranks.get(a) ?? 100 + a) - (ranks.get(b) ?? 100 + b));
-      return types.flatMap((id, phase) => {
-        const sameType = values.filter((value) => type(value) === id).sort(compare);
-        const length = orientation === 'horizontal' ? 1
-          : Math.min(Math.ceil(sameType.length / Math.max(...targets.map((target) => target.columns))), ...targets.map((target) => Math.floor(target.size / target.columns)));
-        return sequence(sameType, Math.max(1, length), phase);
-      });
-    }
-    const byFamily = new Map<number, string[]>();
-    values.forEach((id) => {
-      const family = families.get(id)?.id ?? Infinity;
-      byFamily.set(family, [...(byFamily.get(family) ?? []), id]);
-    });
-    const priority = (values: string[]) => {
-      const family = families.get(values[0]);
-      return !family ? 2 : block === 'armor' ? (family.armor ? 0 : 1) : (family.weapons.length === 5 ? 0 : 1);
+  // Rank only present members: an absent high-level variant cannot move a partial group.
+  const rank = (unit: Unit) => {
+    const members = unit.members.map((member) => member.id);
+    return {
+      level: Math.max(...members.map((id) => items.get(id)?.requiredLevel ?? Number.MAX_SAFE_INTEGER)),
+      rarity: Math.max(...members.map((id) => rarityOrder.get(items.get(id)?.rarity ?? '') ?? 99)),
+      name: members.map((id) => items.get(id)?.name ?? id).sort((a, b) => a.localeCompare(b))[0],
+      id: members.reduce((first, id) => compareId(id, first) < 0 ? id : first),
     };
-    // A set's level is the requirement for its highest-level piece; use its highest rarity too.
-    // These keys do not change with direction, so increasing/decreasing are consistent reversals.
-    const familyRank = (values: string[]) => ({
-      level: Math.max(...values.map((id) => items.get(id)?.requiredLevel ?? Number.MAX_SAFE_INTEGER)),
-      rarity: Math.max(...values.map((id) => rarityOrder.get(items.get(id)?.rarity ?? '') ?? 99)),
-      name: values.map((id) => items.get(id)?.name ?? id).sort((a, b) => a.localeCompare(b))[0],
-      id: values.reduce((first, value) => compareId(value, first) < 0 ? value : first),
-    });
-    const compareFamily = (a: ReturnType<typeof familyRank>, b: ReturnType<typeof familyRank>, rule: SortRule) => {
-      const difference = rule.key === 'level' || rule.key === 'rarity' ? a[rule.key] - b[rule.key]
-        : rule.key === 'name' ? a.name.localeCompare(b.name) : compareId(a.id, b.id);
-      return rule.direction === 'descending' ? -difference : difference;
-    };
-    const orderedFamilies = [...byFamily].map(([id, values]) => ({ id, values, rank: familyRank(values) }))
-      .sort((a, b) => priority(a.values) - priority(b.values)
-        || compareFamily(a.rank, b.rank, options.primary) || compareFamily(a.rank, b.rank, options.secondary) || a.id - b.id);
-    const units = orderedFamilies.flatMap(({ values }) => {
-      const family = families.get(values[0]);
-      if (block === 'armor' && family?.armor) {
-        const queues = [1, 2, 3].map((t) => values.filter((id) => type(id) === t).sort(compare));
-        return Array.from({ length: Math.max(...queues.map((queue) => queue.length)) }, (_, index): Unit => ({
-          members: queues.flatMap((queue, position) => queue[index] ? [{ id: queue[index], position }] : []), span: 3, fixed: true, loose: false, weaponFive: false, phase: 0,
-        }));
-      }
-      if (block === 'weapons' && family?.weapons.length === 5) {
-        const counts = new Map<string, number>();
-        values.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1));
-        return Array.from({ length: Math.max(...counts.values()) }, (_, index): Unit => ({
-          members: family.weapons.flatMap((id, position) => (counts.get(id) ?? 0) > index ? [{ id, position }] : []), span: 5, fixed: true, loose: false, weaponFive: true, phase: 0,
-        }));
-      }
-      const ordered = values.sort((a, b) => block === 'armor' ? type(a) - type(b) || compare(a, b) : compare(a, b));
-      return sequence(ordered, block === 'armor' ? 3 : 5, family ? 1 : 2, !family);
-    });
-    if (block !== 'armor') return units;
-    const complete = (unit: Unit) => unit.fixed && unit.members.length === 3;
-    // Rank actual complete triplets, not the set definition or its spare pieces.
-    // Even a family with a full triplet can also produce incomplete duplicate units.
-    const triplets = units.filter(complete).map((unit) => ({
-      unit, rank: familyRank(unit.members.map((member) => member.id)), family: families.get(unit.members[0].id)!.id,
-    })).sort((a, b) => compareFamily(a.rank, b.rank, options.primary)
-      || compareFamily(a.rank, b.rank, options.secondary) || a.family - b.family);
-    return [...triplets.map(({ unit }) => unit), ...units.filter((unit) => !complete(unit))];
   };
+  const compareRank = (a: ReturnType<typeof rank>, b: ReturnType<typeof rank>, rule: SortRule) => {
+    const difference = rule.key === 'level' || rule.key === 'rarity' ? a[rule.key] - b[rule.key]
+      : rule.key === 'name' ? a.name.localeCompare(b.name) : compareId(a.id, b.id);
+    return rule.direction === 'descending' ? -difference : difference;
+  };
+  const priority = (unit: Unit, block: SortBlock) => {
+    if (block === 'armor') return unit.kind === 'armorTuple' ? 3 - unit.span : 2;
+    if (block === 'weapons') return unit.span === 6 ? 0 : unit.span === 5 ? 1 : 2;
+    if (unit.loose) return 100;
+    return 0;
+  };
+  const compareStructure = (a: Unit, b: Unit, block: SortBlock) => a.phase - b.phase || priority(a, block) - priority(b, block)
+    || (block !== 'armor' && !(block === 'weapons' && priority(a, block) === 2) ? b.span - a.span : 0);
+  const compareRemainderType = (a: Unit, b: Unit, block: SortBlock) => {
+    if (block === 'armor' && a.kind !== 'armorTuple' && b.kind !== 'armorTuple') return type(a.members[0].id) - type(b.members[0].id);
+    if (block === 'weapons' && a.span !== 5 && a.span !== 6 && b.span !== 5 && b.span !== 6) return compareSubtype(a.members[0].id, b.members[0].id);
+    return 0;
+  };
+  const compareRemainderShape = (a: Unit, b: Unit, block: SortBlock) => (block === 'armor' || block === 'weapons') && priority(a, block) === 2
+    ? Number(a.loose) - Number(b.loose) || (block === 'weapons' ? b.span - a.span : 0) : 0;
+  const compareUnits = (a: Unit, b: Unit, block: SortBlock) => compareStructure(a, b, block)
+    || compareRemainderType(a, b, block)
+    || compareRemainderShape(a, b, block)
+    || compareRank(rank(a), rank(b), options.primary) || compareRank(rank(a), rank(b), options.secondary) || a.setId - b.setId
+    || compareId(rank(a).id, rank(b).id);
 
-  const blocks = options.blocks.map((block) => ({ ...block, units: makeUnits(block.id, block.orientation) }));
+  const makeUnits = (block: SortBlock): Unit[] => {
+    const values = ids.filter((id) => blockFor(type(id)) === block), counts = new Map<string, number>();
+    values.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1));
+    const definitions: { group: InventoryGroup; kind: Kind }[] = block === 'armor'
+      ? [...groups.armorTriples.map((group) => ({ group, kind: 'armorTuple' as const })), ...groups.armorPairs.map((group) => ({ group, kind: 'armorTuple' as const })), ...groups.armorOther.map((group) => ({ group, kind: 'armorOther' as const }))]
+      : block === 'weapons' ? [...groups.weaponSixes, ...groups.weaponFives, ...groups.weaponOther].map((group) => ({ group, kind: 'weapon' as const }))
+        : groups.other.filter((group) => blockFor(type(group.items[0])) === block).map((group) => ({ group, kind: 'other' as const }));
+    const prepared = definitions.map(({ group, kind }) => ({ group, kind, ordered: kind === 'armorTuple' ? group.items : [...group.items].sort(compare),
+      typed: kind === 'weapon' ? [...group.items].sort((a, b) => compareSubtype(a, b) || compare(a, b)) : group.items }));
+    const unitFor = ({ group, kind, ordered, typed }: typeof prepared[number]): Unit | null => {
+      let present = ordered.flatMap((id, position) => (counts.get(id) ?? 0) > 0 ? [{ id, position }] : []);
+      if (!present.length) return null;
+      if (present.length === 1 && !options.leaveSpaceForMissing) return null;
+      const span = options.leaveSpaceForMissing ? ordered.length : present.length;
+      if (kind === 'weapon' && span !== 5 && span !== 6) {
+        present = typed.flatMap((id, position) => (counts.get(id) ?? 0) > 0 ? [{ id, position }] : []);
+      }
+      const loose = span === 1;
+      return { members: options.leaveSpaceForMissing ? present : present.map((member, position) => ({ ...member, position })),
+        span, kind: loose ? 'loose' : kind, loose, setId: group.setId, collections: group.collections, model: group.items.join(','),
+        phase: block === 'armor' || block === 'weapons' ? 0 : typeRank(type(present[0].id)) };
+    };
+    const units: Unit[] = [];
+    // Resolve overlaps against actual ownership, preferring fuller models before smaller ones.
+    // Re-evaluate after each occurrence so duplicate leftovers cannot precede complete copies.
+    for (;;) {
+      let best: Unit | null = null;
+      for (const definition of prepared) {
+        const unit = unitFor(definition);
+        if (unit && (!best || compareUnits(unit, best, block) < 0)) best = unit;
+      }
+      if (!best) break;
+      units.push(best);
+      best.members.forEach(({ id }) => counts.set(id, counts.get(id)! - 1));
+    }
+    for (const [id, count] of counts) for (let i = 0; i < count; i++) units.push({
+      members: [{ id, position: 0 }], span: 1, kind: 'loose', loose: true, setId: Infinity,
+      phase: block === 'armor' || block === 'weapons' ? 0 : typeRank(type(id)),
+    });
+    units.sort((a, b) => compareUnits(a, b, block));
+    const ordered: Unit[] = [];
+    for (let start = 0; start < units.length;) {
+      let end = start + 1;
+      while (end < units.length && compareStructure(units[start], units[end], block) === 0) end++;
+      ordered.push(...orderTogether(units.slice(start, end), groups.collections ?? [], (unit) => unit.collections ?? [],
+        // Each child is already ordered recursively. Its leading tuple is the next
+        // available alternative under the selected directions, including rarity ties.
+        (unit) => unit.model ?? unit.members[0].id, (a, b) => compareUnits(a[0], b[0], block)));
+      start = end;
+    }
+    return ordered;
+  };
+  const blocks = options.blocks.map((block) => ({ ...block, units: makeUnits(block.id) }));
   let capacity = 0;
   const ranges = targets.map((container) => {
-    const start = capacity;
-    capacity += container.size;
+    const start = capacity; capacity += container.size;
     return { start, end: capacity, columns: container.columns };
   });
   type Range = typeof ranges[number];
-  const cloneUnits = (units: Unit[]): Unit[] => units.map((unit) => ({ ...unit, members: unit.members.map((member) => ({ ...member })) }));
+  const cloneUnits = (units: Unit[]) => units.map((unit) => ({ ...unit, members: unit.members.map((member) => ({ ...member })) }));
   const rangeAt = (index: number) => ranges.findIndex((range) => index < range.end);
   const candidate = (values: (string | null)[], reserved: ReadonlySet<number>, range: Range, span: number,
     orientation: SortOrientation, floor: number, limit = capacity): number[] | null => {
@@ -170,13 +193,32 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     }
     return null;
   };
+  // Rectangular prefixes stay connected, including oversized lines such as Ace jackets or
+  // six weapons in a five-column inventory. Never cross a container boundary.
+  const adjacent = (values: (string | null)[], reserved: ReadonlySet<number>, range: Range, span: number,
+    orientation: SortOrientation, floor: number, limit: number): number[] | null => {
+    const widths = Array.from({ length: range.columns }, (_, i) => orientation === 'horizontal' ? range.columns - i : i + 1);
+    for (let start = Math.max(floor, range.start); start < Math.min(range.end, limit); start++) for (const width of widths) {
+      if ((start - range.start) % range.columns + width > range.columns) continue;
+      const cells = Array.from({ length: span }, (_, i) => start + Math.floor(i / width) * range.columns + i % width);
+      if (cells.every((index) => index < range.end && index < limit && values[index] === null && !reserved.has(index))) return cells;
+    }
+    return null;
+  };
   const preferred = (values: (string | null)[], reserved: ReadonlySet<number>, range: Range, unit: Unit,
     orientation: SortOrientation, floor: number, limit = capacity) => {
+    if (unit.kind === 'weapon' && orientation === 'horizontal' && unit.span > range.columns) {
+      return adjacent(values, reserved, range, unit.span, orientation, floor, limit);
+    }
     let cells = candidate(values, reserved, range, unit.span, orientation, floor, limit);
-    if (unit.weaponFive && orientation === 'horizontal') {
+    const alternate = orientation === 'horizontal' && (unit.kind === 'weapon' || unit.kind === 'armorTuple' && range.columns === 5);
+    if (alternate) {
       const vertical = candidate(values, reserved, range, unit.span, 'vertical', floor, limit);
       if (vertical && (!cells || Math.floor((vertical[vertical.length - 1] - range.start) / range.columns)
         < Math.floor((cells[0] - range.start) / range.columns))) cells = vertical;
+    }
+    if (!cells && (unit.kind === 'armorOther' || unit.kind === 'other')) {
+      cells = adjacent(values, reserved, range, unit.span, orientation, floor, limit);
     }
     return cells;
   };
@@ -193,7 +235,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
       const units = cloneUnits(block.units);
       if (!units.length) continue;
       const blockStart = frontier, loosePositions = new Map<number, string>();
-      let protectedEnd = blockStart, floor = blockStart, phase = units[0].phase, containerIndex = rangeAt(blockStart);
+      let protectedEnd = blockStart, floor = blockStart, phase = units[0].phase, containerIndex = rangeAt(blockStart), looseStarted = false;
       reserved.clear();
       const put = (index: number, id: string, loose: boolean) => {
         values[index] = id; reserved.delete(index); frontier = Math.max(frontier, index + 1);
@@ -201,15 +243,12 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         else protectedEnd = Math.max(protectedEnd, index + 1);
       };
       const backfill = (limit: number) => {
-        for (let index = blockStart; index < limit; index++) {
+        for (let index = floor; index < limit; index++) {
           if (values[index] !== null) continue;
           let loose = units.length - 1;
-          while (loose >= 0 && !units[loose].loose) loose--;
+          while (loose >= 0 && (!units[loose].loose || units[loose].phase !== phase)) loose--;
           if (loose < 0) return;
-          const unit = units[loose], member = unit.members.pop()!;
-          if (!unit.members.length) units.splice(loose, 1);
-          else unit.span = unit.members.length;
-          put(index, member.id, true);
+          const unit = units.splice(loose, 1)[0]; put(index, unit.members[0].id, true);
         }
       };
       while (units.length) {
@@ -217,32 +256,44 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         if (units[0].phase !== phase) {
           if (allowBackfill) backfill(frontier);
           if (!units.length) break;
-          phase = units[0].phase; floor = frontier;
+          phase = units[0].phase; floor = frontier; looseStarted = false;
         }
-        const range = ranges[containerIndex], unit = units[0];
+        const range = ranges[containerIndex];
+        // Inventory's five columns favor complete five-tuples over adjacent six-tuples.
+        if (block.id === 'weapons' && block.orientation === 'horizontal' && range.columns === 5) {
+          const five = units.findIndex((unit) => unit.span === 5);
+          if (five > 0) units.unshift(units.splice(five, 1)[0]);
+        }
+        if (units[0].loose && !looseStarted) {
+          if (allowBackfill) backfill(frontier);
+          if (!units.length) break;
+          if (units[0].phase !== phase) continue;
+          looseStarted = true; floor = frontier;
+        }
+        let selected = 0, unit = units[0];
         let cells = preferred(values, reserved, range, unit, block.orientation, floor);
-        let count = unit.members.length;
-        // Loose sequences may continue across a short row or bank boundary in their normal order.
-        if (!cells && unit.loose) {
-          for (let span = unit.span - 1; span > 0 && !cells; span--) {
-            cells = candidate(values, reserved, range, span, block.orientation, floor);
-            if (cells) count = span;
-          }
+        // Fit remaining smaller groups into earlier holes before opening another row/bank.
+        // Vertical five-tuples can reclaim the holes left alongside six-tuples.
+        const tried = new Set([`${unit.kind}:${unit.span}`]);
+        for (let i = 1; i < units.length && !unit.loose; i++) {
+          const next = units[i];
+          if (next.phase !== phase || next.loose) continue;
+          const shape = `${next.kind}:${next.span}`;
+          if (tried.has(shape)) continue;
+          tried.add(shape);
+          if (cells && block.id === 'armor' && priority(next, block.id) > priority(unit, block.id)) continue;
+          const fit = preferred(values, reserved, range, next, block.orientation, floor);
+          if (fit && (!cells || Math.floor((fit[fit.length - 1] - range.start) / range.columns)
+            < Math.floor((cells[0] - range.start) / range.columns))) { selected = i; unit = next; cells = fit; }
         }
         if (cells) {
-          if (unit.fixed) {
-            cells.forEach((index) => reserved.add(index));
-            unit.members.forEach(({ id, position }) => put(cells![position], id, false));
-            protectedEnd = Math.max(protectedEnd, cells[cells.length - 1] + 1);
-            frontier = Math.max(frontier, protectedEnd);
-            units.shift();
-          } else {
-            unit.members.slice(0, count).forEach(({ id }, index) => put(cells![index], id, unit.loose));
-            unit.members.splice(0, count);
-            if (!unit.members.length) units.shift();
-            else { unit.span = unit.members.length; unit.members.forEach((member, index) => { member.position = index; }); }
-            if (block.orientation === 'horizontal') floor = frontier;
+          cells.forEach((index) => reserved.add(index));
+          unit.members.forEach(({ id, position }) => put(cells![position], id, unit.loose));
+          if (!unit.loose) {
+            protectedEnd = Math.max(protectedEnd, cells[cells.length - 1] + 1); frontier = Math.max(frontier, protectedEnd); looseStarted = false;
           }
+          units.splice(selected, 1);
+          if (unit.loose) floor = frontier;
         } else {
           if (allowBackfill) backfill(range.end);
           if (!units.length) break;
@@ -252,8 +303,8 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           frontier = Math.max(frontier, ranges[containerIndex].start);
         }
       }
-      if (allowBackfill && loosePositions.size) {
-        // Reclaim only this supertype's loose tail. Earlier supertypes and grouped pieces are never touched.
+      if (allowBackfill && loosePositions.size && (block.id === 'armor' || block.id === 'weapons')) {
+        // Armor and weapons each have a single phase. Other types are filled per phase above.
         let tail = frontier - 1;
         for (let hole = blockStart; hole < tail; hole++) {
           if (values[hole] !== null) continue;
@@ -268,34 +319,42 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     return result(values);
   };
 
-  // Try every available bank before using any loose fillers, including fillers from the same supertype.
+  // Preserve blank model cells and group shapes while sufficient capacity exists.
   const spacious = arrange(false);
   if (spacious) return spacious;
   const backfilled = arrange(true);
   if (backfilled) return backfilled;
 
-  // If even same-supertype loose fillers cannot recover enough room, compact each block in its own
-  // contiguous region. Keep whole tuple shapes if the entire block fits; otherwise retain head order.
+  // At capacity, present items take precedence over reserved holes. Keep block/type order;
+  // try compacted group shapes before resorting to a dense sequence for the entire block.
   const values = Array<string | null>(capacity).fill(null), empty = new Set<number>();
   let start = 0;
   for (const block of blocks) {
-    const count = block.units.reduce((total, unit) => total + unit.members.length, 0), end = start + count;
-    if (end > capacity) throw new Error('Sorting capacity exceeded.');
-    for (const original of block.units) {
-      const unit = { ...original, span: original.members.length, members: original.members.map((member, position) => ({ ...member, position })) };
-      let cells: number[] | null = null;
-      for (const range of ranges) {
-        if (range.end <= start || range.start >= end) continue;
-        cells = preferred(values, empty, range, unit, block.orientation, start, end);
-        if (cells) break;
+    const phases = [...new Set(block.units.map((unit) => unit.phase))];
+    for (const phase of phases) {
+      const originals = block.units.filter((unit) => unit.phase === phase);
+      const count = originals.reduce((total, unit) => total + unit.members.length, 0), end = start + count;
+      if (end > capacity) throw new Error('Sorting capacity exceeded.');
+      const units = cloneUnits(originals);
+      if (block.id === 'weapons' && block.orientation === 'horizontal' && targets.length === 1 && targets[0].columns === 5) {
+        units.sort((a, b) => Number(b.span === 5) - Number(a.span === 5));
       }
-      if (cells) unit.members.forEach(({ id }, index) => { values[cells![index]] = id; });
-      else {
-        block.units.flatMap((entry) => entry.members).forEach((member, index) => { values[start + index] = member.id; });
-        break;
+      for (const original of units) {
+        const unit = { ...original, span: original.members.length, members: original.members.map((member, position) => ({ ...member, position })) };
+        let cells: number[] | null = null;
+        for (const range of ranges) {
+          if (range.end <= start || range.start >= end) continue;
+          cells = preferred(values, empty, range, unit, block.orientation, start, end);
+          if (cells) break;
+        }
+        if (cells) unit.members.forEach(({ id }, index) => { values[cells![index]] = id; });
+        else {
+          units.flatMap((entry) => entry.members).forEach((member, index) => { values[start + index] = member.id; });
+          break;
+        }
       }
+      start = end;
     }
-    start = end;
   }
   return result(values);
 }

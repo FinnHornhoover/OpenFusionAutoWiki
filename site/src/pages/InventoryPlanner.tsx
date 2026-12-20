@@ -11,6 +11,7 @@ import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
 import { addStagingItems, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
+import type { InventoryGroups } from '../data/inventorySortGroups';
 import { describePlannerDrops, matchesPlannerDropRarity, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
 import './InventoryPlanner.css';
 
@@ -103,6 +104,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const suppressStagingClick = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const setData = useRef<Promise<Record<string, ItemSet>> | null>(null);
+  const sortGroups = useRef<Promise<InventoryGroups> | null>(null);
   const alive = useRef(true);
   const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const itemLocations = useMemo(() => {
@@ -315,11 +317,17 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   async function sortStorage(options: InventorySortOptions, scope: 'container' | 'all') {
     if (!sortRequest) return;
     const generation = ++sortGeneration.current;
-    const sets = Object.values(await loadFullSets());
+    if (!sortGroups.current) sortGroups.current = fetch(`/data/${build}/inventory-groups.json`).then(async (response) => {
+      if (!response.ok) throw new Error('Could not load sorting groups');
+      const groups = await response.json() as InventoryGroups;
+      if (groups.version !== 1) throw new Error('Unsupported sorting groups');
+      return groups;
+    }).catch((error: unknown) => { sortGroups.current = null; throw error; });
+    const groups = await sortGroups.current;
     if (!alive.current || generation !== sortGeneration.current) return;
     const area = scope === 'all' ? 'all' : sortRequest.area;
     setHistory((previous) => {
-      const next = sortInventoryPlan(previous.present, containers, itemMap, sets, options, area);
+      const next = sortInventoryPlan(previous.present, containers, itemMap, groups, options, area);
       return samePlannerState(previous.present, next, itemMap) ? previous
         : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
     });

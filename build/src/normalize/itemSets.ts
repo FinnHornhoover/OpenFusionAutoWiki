@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { writeChunks, writeIndex } from '../chunk.js';
 import { DATA_OUT } from '../paths.js';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry, ItemSetItem } from './types.js';
+import { prepareInventoryGroups } from './inventoryGroups.js';
 
 const SOURCE_DIR = join(process.cwd(), 'fixed_data');
 
@@ -116,6 +117,9 @@ export async function normalizeItemSets(slug: string): Promise<{ count: number; 
   const dir = join(DATA_OUT, slug);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, 'item_sets.json'), JSON.stringify(flatRows));
+  const { groups, ...report } = prepareInventoryGroups(sets);
+  await writeFile(join(dir, 'inventory-groups.json'), JSON.stringify(groups));
+  await writeFile(join(dir, 'inventory-groups-report.json'), JSON.stringify(report));
 
   const itemCount = sets.reduce((sum, set) => sum + set.items.length, 0);
   return { count: sets.length, itemCount };
