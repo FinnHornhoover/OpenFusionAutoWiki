@@ -59,12 +59,21 @@ export function combinedAppearance(id: string, opt: number): string | undefined 
   return type >= 0 && type <= 3 && (opt >> 16) > 0 ? `${type}-${opt >> 16}` : undefined;
 }
 
-export function expiryLabel(value: PlannerTimeLimit): string {
-  if (typeof value !== 'number') {
-    const seconds = value.afterExportSeconds;
-    const unit = seconds % 86400 === 0 ? 'day' : seconds % 3600 === 0 ? 'hour' : seconds % 60 === 0 ? 'minute' : 'second';
-    const count = seconds / ({ day: 86400, hour: 3600, minute: 60, second: 1 }[unit]);
-    return `Expires ${count} ${unit}${count === 1 ? '' : 's'} after export`;
+function readableDuration(value: number): string {
+  let seconds = Math.max(1, Math.ceil(value));
+  const parts: string[] = [];
+  const units: [string, number][] = [['year', 365 * 86400], ['day', 86400], ['hour', 3600], ['minute', 60], ['second', 1]];
+  for (const [unit, size] of units) {
+    const count = Math.floor(seconds / size);
+    if (count) { parts.push(`${count} ${unit}${count === 1 ? '' : 's'}`); seconds %= size; }
+    if (parts.length === 2) break;
   }
-  return value === 0 ? 'Never expires' : `Expires ${new Date(value * 1000).toLocaleString()}`;
+  return parts.join(', ');
+}
+
+export function expiryLabel(value: PlannerTimeLimit, now = Math.floor(Date.now() / 1000)): string {
+  if (typeof value !== 'number') return `Expires ${readableDuration(value.afterExportSeconds)} after export`;
+  if (value === 0) return 'Never expires';
+  const remaining = value - now;
+  return remaining > 0 ? `Expires in ${readableDuration(remaining)}` : remaining < 0 ? `Expired ${readableDuration(-remaining)} ago` : 'Expires now';
 }

@@ -677,6 +677,18 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const appearanceId = id && metadata ? combinedAppearance(id, metadata.opt) : undefined;
     const appearance = appearanceId ? itemMap.get(appearanceId) ?? item : item;
     const showCount = metadata && !appearanceId && ((item?.maxStack ?? 0) > 1 || metadata.opt !== 1);
+    const describeMetadata = () => metadata ? [
+      showCount ? `Stack count: ${metadata.opt}` : '',
+      appearanceId ? `Combined with stats item: ${id}${item ? ` ${item.name}` : ''}` : '',
+      expiryLabel(metadata.timeLimit),
+    ].filter(Boolean).join('\n') : '';
+    const metadataText = describeMetadata();
+    const hoverText = (summary = metadataText) => `${appearance ? itemHover(appearance, item ?? appearance) : id ?? `${label} Empty`}${summary ? `\n${summary}` : ''}`;
+    const refreshHover = (node: HTMLButtonElement) => {
+      if (!metadata) return;
+      const summary = describeMetadata();
+      node.title = hoverText(summary); node.setAttribute('aria-description', summary);
+    };
     const worn = area === 'equipment' ? plannerWornSlots[index] : undefined;
     const label = area === 'staging' ? `Staging item ${index + 1}` : worn ? `Worn ${worn.name}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
     const selectionArea = area === 'inventory' || worn ? plannerInventoryCanvas : area;
@@ -686,8 +698,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${selectionArea}:${selectionIndex}` ? ' is-drop-target' : ''}`}
       data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? appearance?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
       aria-description={area === 'staging' ? locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined
-        : metadata ? [showCount ? `Stack count ${metadata.opt}` : '', appearanceId ? `Combined item, stats: ${item?.name ?? id}` : '', expiryLabel(metadata.timeLimit)].filter(Boolean).join(', ') : undefined}
-      title={appearance ? itemHover(appearance, item ?? appearance) : id ?? `${label} Empty`}
+        : metadataText || undefined}
+      title={hoverText()} onMouseEnter={(event) => refreshHover(event.currentTarget)} onFocus={(event) => refreshHover(event.currentTarget)}
       draggable={area !== 'staging' && Boolean(id)} onDragStart={(event) => {
         if (area === 'staging' && !(event.target as HTMLElement).closest('[data-staging-grip]')) { event.preventDefault(); return; }
         startDrag(event, selectionArea, selectionIndex);

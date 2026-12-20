@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import ItemSearch from './ItemSearch';
@@ -42,10 +42,34 @@ function ItemFields({ choice, build, items, onSave, onCancel }: Pick<Props, 'bui
   const [date, setDate] = useState(localDate(typeof initialTime === 'number' && initialTime !== 0 ? initialTime : Math.floor(Date.now() / 1000) + seconds));
   const [timeEdited, setTimeEdited] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const stackable = (item?.maxStack ?? 0) > 1 || type === 9 || type > 3 && choice.metadata.opt > 1;
   const combinable = type >= 0 && type <= 3 && !stackable;
   const statsChoices = useMemo(() => items.filter((candidate) => candidate.typeId === type
     && (type !== 0 || (candidate.weaponType ?? candidate.displayType) === ((appearance ?? item)?.weaponType ?? (appearance ?? item)?.displayType))), [items, type, item, appearance]);
+  const editedTimeLimit = (): PlannerTimeLimit => {
+    if (!timeEdited) return choice.metadata.timeLimit;
+    if (mode === 'never') return 0;
+    if (mode === 'relative') {
+      const seconds = Number(duration) * units[unit];
+      if (!duration.trim() || !Number.isInteger(seconds) || seconds <= 0) throw new Error('Enter a positive duration in whole seconds.');
+      const timeLimit = { afterExportSeconds: seconds }; resolveTimeLimit(timeLimit);
+      return timeLimit;
+    }
+    const timeLimit = Math.floor(new Date(date.replace(' ', 'T')).getTime() / 1000);
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(date) || !Number.isFinite(timeLimit) || localDate(timeLimit) !== date) {
+      throw new Error('Enter a valid date and time as YYYY-MM-DD HH:mm:ss.');
+    }
+    if (!itemInteger(timeLimit) || timeLimit <= 0) throw new Error('Choose an expiration date between 1970 and 19 January 2038.');
+    return timeLimit;
+  };
+  let previewTime: PlannerTimeLimit | undefined;
+  try { previewTime = editedTimeLimit(); } catch { /* Show validation errors when saving incomplete input. */ }
+  const expired = typeof previewTime === 'number' && previewTime !== 0 && previewTime < now;
   const save = () => {
     try {
       let opt = choice.metadata.opt;
@@ -68,22 +92,7 @@ function ItemFields({ choice, build, items, onSave, onCancel }: Pick<Props, 'bui
           opt = 1;
         }
       }
-      let timeLimit: PlannerTimeLimit = choice.metadata.timeLimit;
-      if (timeEdited) {
-        if (mode === 'never') timeLimit = 0;
-        else if (mode === 'relative') {
-          const seconds = Number(duration) * units[unit];
-          if (!duration.trim() || !Number.isInteger(seconds) || seconds <= 0) throw new Error('Enter a positive duration in whole seconds.');
-          timeLimit = { afterExportSeconds: seconds }; resolveTimeLimit(timeLimit);
-        } else {
-          timeLimit = Math.floor(new Date(date.replace(' ', 'T')).getTime() / 1000);
-          if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(date) || !Number.isFinite(timeLimit) || localDate(timeLimit) !== date) {
-            throw new Error('Enter a valid date and time as YYYY-MM-DD HH:mm:ss.');
-          }
-          if (!itemInteger(timeLimit) || timeLimit <= 0) throw new Error('Choose an expiration date between 1970 and 19 January 2038.');
-        }
-      }
-      onSave(choice, { opt, timeLimit }, itemId);
+      onSave(choice, { opt, timeLimit: editedTimeLimit() }, itemId);
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not update item.'); }
   };
   return <form noValidate onSubmit={(event) => { event.preventDefault(); save(); }}>
@@ -116,8 +125,7 @@ function ItemFields({ choice, build, items, onSave, onCancel }: Pick<Props, 'bui
       onChange={(event) => { setDate(event.target.value.replace('T', ' ')); setTimeEdited(true); setError(''); }} />
       <small>YYYY-MM-DD HH:mm:ss</small>
     </label>}
-    {!timeEdited && typeof initialTime === 'number' && initialTime !== 0 && initialTime < Date.now() / 1000 && <small className="planner-edit-expired">Expired</small>}
-    {!timeEdited && <small className="planner-edit-expiry">{expiryLabel(initialTime)}</small>}
+    {previewTime !== undefined && <small className={`planner-edit-expiry${expired ? ' planner-edit-expired' : ''}`}>{expiryLabel(previewTime, now)}</small>}
     {error && <p role="alert">{error}</p>}
     <div className="planner-sort-actions"><button type="button" onClick={onCancel}>Cancel</button><button type="submit">Save item</button></div>
   </form>;
