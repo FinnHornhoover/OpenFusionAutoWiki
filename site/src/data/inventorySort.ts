@@ -207,7 +207,19 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     return null;
   };
   const preferred = (values: (string | null)[], reserved: ReadonlySet<number>, range: Range, unit: Unit,
-    orientation: SortOrientation, floor: number, limit = capacity) => {
+    orientation: SortOrientation, floor: number, limit = capacity, weaponBandRows = 5) => {
+    const itemBlock = blockFor(type(unit.members[0].id));
+    if (unit.loose && orientation === 'vertical' && (itemBlock === 'armor' || itemBlock === 'weapons')) {
+      // Loose items continue down bands beside the placed groups, skipping reserved members.
+      const bandRows = itemBlock === 'armor' ? 3 : weaponBandRows;
+      const first = Math.max(floor, range.start), end = Math.min(range.end, limit);
+      const firstRow = Math.floor((first - range.start) / range.columns), rows = Math.ceil((end - range.start) / range.columns);
+      for (let row = firstRow; row < rows; row += bandRows) for (let column = 0; column < range.columns; column++) for (let offset = 0; offset < bandRows; offset++) {
+        const index = range.start + (row + offset) * range.columns + column;
+        if (index >= first && index < end && values[index] === null && !reserved.has(index)) return [index];
+      }
+      return null;
+    }
     if (unit.kind === 'weapon' && orientation === 'horizontal' && unit.span > range.columns) {
       return adjacent(values, reserved, range, unit.span, orientation, floor, limit);
     }
@@ -236,6 +248,8 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
       const units = cloneUnits(block.units);
       if (!units.length) continue;
       const blockStart = frontier, loosePositions = new Map<number, string>();
+      const continueWithinBlock = block.id === 'weapons' || block.id === 'armor' && block.orientation === 'vertical';
+      const placedWeaponRows = new Map<number, number>(), looseWeaponRows = new Map<number, number>();
       let protectedEnd = blockStart, floor = blockStart, phase = units[0].phase, containerIndex = rangeAt(blockStart), looseStarted = false;
       reserved.clear();
       const put = (index: number, id: string, loose: boolean) => {
@@ -269,10 +283,16 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           if (allowBackfill) backfill(frontier);
           if (!units.length) break;
           if (units[0].phase !== phase) continue;
-          looseStarted = true; floor = frontier;
+          looseStarted = true;
+          if (!continueWithinBlock) floor = frontier;
         }
         let selected = 0, unit = units[0];
-        let cells = preferred(values, reserved, range, unit, block.orientation, floor);
+        if (unit.loose && block.id === 'weapons' && block.orientation === 'vertical' && !looseWeaponRows.has(range.start)) {
+          // Freeze the height at the first loose item so later subtype groups cannot change its traversal order.
+          looseWeaponRows.set(range.start, placedWeaponRows.get(range.start) ?? 5);
+        }
+        const weaponBandRows = looseWeaponRows.get(range.start) ?? placedWeaponRows.get(range.start) ?? 5;
+        let cells = preferred(values, reserved, range, unit, block.orientation, floor, capacity, weaponBandRows);
         // Fit remaining smaller groups into earlier holes before opening another row/bank.
         // Vertical five-tuples can reclaim the holes left alongside six-tuples.
         const tried = new Set([`${unit.kind}:${unit.span}`]);
@@ -283,7 +303,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           if (tried.has(shape)) continue;
           tried.add(shape);
           if (cells && block.id === 'armor' && priority(next, block.id) > priority(unit, block.id)) continue;
-          const fit = preferred(values, reserved, range, next, block.orientation, floor);
+          const fit = preferred(values, reserved, range, next, block.orientation, floor, capacity, weaponBandRows);
           if (fit && (!cells || Math.floor((fit[fit.length - 1] - range.start) / range.columns)
             < Math.floor((cells[0] - range.start) / range.columns))) { selected = i; unit = next; cells = fit; }
         }
@@ -292,9 +312,10 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           unit.members.forEach(({ id, position }) => put(cells![position], id, unit.loose));
           if (!unit.loose) {
             protectedEnd = Math.max(protectedEnd, cells[cells.length - 1] + 1); frontier = Math.max(frontier, protectedEnd); looseStarted = false;
+            if (block.id === 'weapons' && block.orientation === 'vertical') placedWeaponRows.set(range.start, Math.max(placedWeaponRows.get(range.start) ?? 0, unit.span));
           }
           units.splice(selected, 1);
-          if (unit.loose) floor = frontier;
+          if (unit.loose && !continueWithinBlock) floor = frontier;
         } else {
           if (allowBackfill) backfill(range.end);
           if (!units.length) break;
@@ -334,6 +355,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     const phases = [...new Set(block.units.map((unit) => unit.phase))];
     for (const phase of phases) {
       const originals = block.units.filter((unit) => unit.phase === phase);
+      const weaponBandRows = Math.max(0, ...originals.filter(unit => unit.kind === 'weapon').map(unit => unit.members.length)) || 5;
       const count = originals.reduce((total, unit) => total + unit.members.length, 0), end = start + count;
       if (end > capacity) throw new Error('Sorting capacity exceeded.');
       const units = cloneUnits(originals);
@@ -345,7 +367,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         let cells: number[] | null = null;
         for (const range of ranges) {
           if (range.end <= start || range.start >= end) continue;
-          cells = preferred(values, empty, range, unit, block.orientation, start, end);
+          cells = preferred(values, empty, range, unit, block.orientation, start, end, weaponBandRows);
           if (cells) break;
         }
         if (cells) unit.members.forEach(({ id }, index) => { values[cells![index]] = id; });
