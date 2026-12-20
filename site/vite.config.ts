@@ -33,7 +33,7 @@ export default defineConfig({
     },
     react({ include: /\.(jsx|tsx|mdx)$/ }),
   ],
-  optimizeDeps: { include: ['ff-three/world'] },
+  optimizeDeps: { include: ['ff-three/world', 'sql.js'] },
   server: {
     port: 5173,
     host: true,

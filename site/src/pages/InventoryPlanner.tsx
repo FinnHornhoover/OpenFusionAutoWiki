@@ -940,7 +940,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         });
         setEditRequest(null); setMessage('');
       }} />}
-    {transferRequest && <InventoryTransferDialog {...transferRequest} onImport={importCsv} onExport={exportCsv} onCancel={cancelTransfer} />}
+    {transferRequest && <InventoryTransferDialog {...transferRequest} build={build} items={items} plan={plan}
+      onImport={importCsv} onExport={exportCsv} onCancel={cancelTransfer} onDatabaseImport={(imported) => {
+        finishDrag();
+        setHistory(previous => {
+          const next = { ...imported, staging: previous.present.staging, stagingOffsets: previous.present.stagingOffsets };
+          return samePlannerState(previous.present, next, itemMap) ? previous
+            : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+        });
+        setSelection(null); setMessage('');
+      }} />}
     {sortRequest && <InventorySortDialog name={sortRequest.name} opener={sortRequest.opener} initialOptions={sortOptions}
       onSort={sortStorage} onCancel={cancelSort} />}
     {moveRequest && <InventoryMoveDialog containers={containers} plan={plan} selectedIndices={selection?.area === 'staging' ? selection.indices : undefined}
