@@ -426,6 +426,7 @@ export interface ItemIndexEntry {
   maxStack?: number;
   buyPrice?: number;
   obtainable: boolean;
+  tradeable?: boolean;
 }
 
 // ---- Monsters ---------------------------------------------------------------

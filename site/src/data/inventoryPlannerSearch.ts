@@ -1,4 +1,5 @@
 import type { ItemIndexEntry } from './types';
+import { chunkFor, loadChunk } from './useEntity';
 
 export interface PlannerDropSource {
   id: string;
@@ -15,28 +16,13 @@ export interface PlannerDropChoice {
   icon: string;
   kind: 'drops';
   source: PlannerDropSource;
-  rarity: string | null;
   items: string[];
 }
-
-const rarityNames: Record<string, string> = {
-  Common: 'Commons', Uncommon: 'Uncommons', Rare: 'Rares', 'Ultra Rare': 'Ultra Rares',
-};
 
 export function plannerDropChoices(sources: PlannerDropSource[], items: ReadonlyMap<string, ItemIndexEntry>): PlannerDropChoice[] {
   return sources.flatMap((source) => {
     const ids = [...new Set(source.items)].filter((id) => items.has(id));
-    if (!ids.length) return [];
-    const rarities = new Map<string, string[]>();
-    ids.forEach((id) => {
-      const rarity = items.get(id)!.rarity;
-      const group = rarities.get(rarity) ?? [];
-      group.push(id); rarities.set(rarity, group);
-    });
-    const choice = (rarity: string | null, name: string, group: string[]): PlannerDropChoice => ({
-      id: `drops:${source.id}:${rarity ?? 'all'}`, name: `${source.name} ${name}`, icon: source.icon, kind: 'drops', source, rarity, items: group,
-    });
-    return [choice(null, 'Drops', ids), ...[...rarities].map(([rarity, group]) => choice(rarity, rarityNames[rarity] ?? rarity, group))];
+    return ids.length ? [{ id: `drops:${source.id}`, name: `${source.name} Drops`, icon: source.icon, kind: 'drops' as const, source, items: ids }] : [];
   });
 }
 
@@ -44,8 +30,31 @@ export function describePlannerDrops(choice: PlannerDropChoice): string {
   return `${choice.source.kind === 'monster' ? 'Monster' : 'Racing'} drops${choice.source.level === undefined ? '' : ` Lv ${choice.source.level}`} ${choice.items.length} items`;
 }
 
-export function matchesPlannerDropRarity(choice: PlannerDropChoice, query: string): boolean {
-  // A request for Rares should not also select Ultra Rares (or Commons, Uncommons).
-  const rarity = query.toLowerCase().match(/\bultra\s+rares?\b|\buncommons?\b|\bcommons?\b|\brares?\b|\bamazing!?\b/)?.[0];
-  return !rarity || choice.rarity?.toLowerCase().replace(/!$/, '') === rarity.replace(/s$/, '').replace(/\s+/g, ' ');
+export interface PlannerItemFilters { levels: number[]; rarity: string; gender: string; tradeability: 'any' | 'tradeable' | 'untradeable' }
+export const anyPlannerItemFilters: PlannerItemFilters = { levels: [], rarity: 'any', gender: 'any', tradeability: 'any' };
+
+export function filterPlannerItems(items: readonly ItemIndexEntry[], filters: PlannerItemFilters, tradeability: ReadonlyMap<string, boolean> = new Map()): ItemIndexEntry[] {
+  return items.filter((item) => (filters.levels.length === 0 || filters.levels.includes(item.requiredLevel))
+    && (filters.rarity === 'any' || item.rarity === filters.rarity)
+    && (filters.gender === 'any' || item.gender === (filters.gender === 'ungendered' ? 'Any' : filters.gender))
+    && (filters.tradeability === 'any' || (tradeability.get(item.id) ?? item.tradeable) === (filters.tradeability === 'tradeable')));
+}
+
+/** Older search indexes omit tradeability; resolve it from the existing cached item chunks. */
+export async function loadPlannerTradeability(build: string, items: readonly ItemIndexEntry[]): Promise<Map<string, boolean>> {
+  const tradeability = new Map<string, boolean>(), chunks = new Map<number, ItemIndexEntry[]>();
+  for (const item of items) {
+    if (typeof item.tradeable === 'boolean') { tradeability.set(item.id, item.tradeable); continue; }
+    const chunk = chunkFor('items', item.id), values = chunks.get(chunk) ?? [];
+    values.push(item); chunks.set(chunk, values);
+  }
+  await Promise.all([...chunks].map(async ([chunk, values]) => {
+    const records = await loadChunk(build, 'items', chunk);
+    for (const item of values) {
+      const record = records[item.id] as { tradeable?: boolean } | undefined;
+      if (typeof record?.tradeable !== 'boolean') throw new Error('Could not load item tradeability.');
+      tradeability.set(item.id, record.tradeable);
+    }
+  }));
+  return tradeability;
 }

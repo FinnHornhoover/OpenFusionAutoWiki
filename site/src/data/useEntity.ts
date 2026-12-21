@@ -31,7 +31,7 @@ function chunkKey(slug: string, type: string, chunk: number): string {
   return `${slug}::${type}::${chunk}`;
 }
 
-async function loadChunk(slug: string, type: string, chunk: number): Promise<Record<string, unknown>> {
+export async function loadChunk(slug: string, type: string, chunk: number): Promise<Record<string, unknown>> {
   const k = chunkKey(slug, type, chunk);
   const hit = cache.get(k);
   if (hit) return hit;

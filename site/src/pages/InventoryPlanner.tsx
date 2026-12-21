@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import ItemSearch from '../components/ItemSearch';
+import InventoryAddDialog, { type PlannerAddRequest } from '../components/InventoryAddDialog';
 import InventorySortDialog from '../components/InventorySortDialog';
 import InventoryMoveDialog from '../components/InventoryMoveDialog';
 import InventoryItemDialog, { type EditablePlannerItem } from '../components/InventoryItemDialog';
@@ -15,7 +16,7 @@ import { addStagingItems, clearPlannerAreas, editPlannerItem, emptyPlan, importP
 import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
 import type { InventoryGroups } from '../data/inventorySortGroups';
-import { describePlannerDrops, matchesPlannerDropRarity, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
+import { describePlannerDrops, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
 import { scrollSelectionEdges, selectionScrollBounds } from '../data/inventorySelectionScroll';
 import './InventoryPlanner.css';
 
@@ -27,7 +28,8 @@ type SearchChoice = PlannerDropChoice | { id: string; name: string; icon: string
 );
 const describeChoice = (choice: SearchChoice): string => choice.kind === 'item' ? describeItem(choice.item)
   : choice.kind === 'set' ? `Item set ${choice.set.count} items` : describePlannerDrops(choice);
-const filterChoice = (choice: SearchChoice, query: string): boolean => choice.kind !== 'drops' || matchesPlannerDropRarity(choice, query);
+const choiceClassName = (choice: SearchChoice): string => `planner-search-${choice.kind === 'drops' ? choice.source.kind : choice.kind}`;
+const choiceGroupOrder = (choice: SearchChoice): number => choice.kind === 'item' ? 0 : choice.kind === 'set' ? 1 : choice.source.kind === 'monster' ? 2 : 3;
 const containerIcon = (id: string): string => ['gold', 'sapphire', 'emerald', 'ruby'].includes(id)
   ? `/minimap/mapicons/${id}_bank_npc.png` : `/minimap/mapicons/${id === 'inventory' ? 'player' : 'bank_npc'}.png`;
 type Marquee = { area: string; x: number; y: number; endX: number; endY: number; additive: number[]; pointerId: number; editTarget?: { index: number; opener: HTMLElement } };
@@ -88,6 +90,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const [clearRequest, setClearRequest] = useState<{ area: string; name: string; opener: HTMLElement } | null>(null);
   const [sortRequest, setSortRequest] = useState<{ area: string; name: string; opener: HTMLElement } | null>(null);
   const [moveRequest, setMoveRequest] = useState<HTMLElement | null>(null);
+  const [addRequest, setAddRequest] = useState<PlannerAddRequest | null>(null);
   const [moveDestination, setMoveDestination] = useState('bank');
   const [sortOptions, setSortOptions] = useState<InventorySortOptions>(() => {
     try { return restoreSortOptions(JSON.parse(localStorage.getItem('inventory-planner:sorting-options') ?? 'null')); }
@@ -356,20 +359,25 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     return setData.current;
   }
 
-  async function addSet(set: SetChoice) {
-    if (set.sourceOrder && set.count <= set.items.length) { add(set.items); return; }
-    setMessage('Loading set…');
-    try {
-      // Set indexes contain only the first five icons. Load the complete chunk for larger sets.
-      let full = (await loadFullSets())[set.id];
-      // Refresh an older cached payload that predates authored-order metadata.
-      if (full && !full.sourceItemIds) {
-        setData.current = null;
-        full = (await loadFullSets())[set.id];
-      }
-      if (!full) throw new Error('Set unavailable');
-      if (alive.current) add((full.sourceItemIds ?? full.items.map((item) => String(item.id))).filter((id) => itemMap.has(id)));
-    } catch { if (alive.current) setMessage('Could not load set.'); }
+  async function setItemIds(set: SetChoice): Promise<string[]> {
+    if (set.sourceOrder && set.count <= set.items.length) return set.items;
+    // Set indexes contain only the first five icons. Load the complete chunk for larger sets.
+    let full = (await loadFullSets())[set.id];
+    if (full && !full.sourceItemIds) {
+      setData.current = null;
+      full = (await loadFullSets())[set.id];
+    }
+    if (!full) { setData.current = null; throw new Error('Set unavailable'); }
+    return (full.sourceItemIds ?? full.items.map((item) => String(item.id))).filter((id) => itemMap.has(id));
+  }
+
+  function chooseSearch(choice: SearchChoice) {
+    if (choice.kind === 'item') { add([choice.item.id]); return; }
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : toolbarRef.current!;
+    setAddRequest({ name: choice.name, opener, loadItems: async () => {
+      const ids = choice.kind === 'set' ? await setItemIds(choice.set) : choice.items;
+      return ids.flatMap((id) => { const item = itemMap.get(id); return item ? [item] : []; });
+    } });
   }
 
   function cancelSort() {
@@ -866,11 +874,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       <div className="planner-header-content" id={headerContentId} hidden={headerCollapsed}>
         <div className="planner-search-row">
           <ItemSearch label="Planner items, sets, monster drops or racing drops" placeholder="Search items / sets / monster drops / racing drops..." noMatchesText="No matching items, sets or drops."
-            items={searchChoices} describe={describeChoice} filterResult={filterChoice} clearOnSelect onSelect={(choice) => {
-              if (choice.kind === 'item') add([choice.item.id]);
-              else if (choice.kind === 'set') void addSet(choice.set);
-              else add(choice.items);
-            }} />
+            items={searchChoices} describe={describeChoice} optionClassName={choiceClassName} groupOrder={choiceGroupOrder} clearOnSelect onSelect={chooseSearch} />
         </div>
         {setsError && <p role="alert">Could not load item sets.</p>}
         {drops.error && <p role="alert">Could not load monster or racing drops.</p>}
@@ -973,6 +977,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         </div>
       </section>)}
     </div>
+    {addRequest && <InventoryAddDialog build={build} request={addRequest} onCancel={() => setAddRequest(null)}
+      onAdd={(ids) => { add(ids); setAddRequest(null); }} />}
     {editRequest && <InventoryItemDialog {...editRequest} build={build} items={items}
       onCancel={() => setEditRequest(null)} onSave={(choice, metadata, itemId) => {
         setHistory((previous) => {

@@ -470,6 +470,7 @@ function indexEntry(item: Item): ItemIndexEntry {
     maxStack: item.maxStack,
     buyPrice: item.buyPrice,
     obtainable: item.obtainable,
+    tradeable: item.tradeable,
   };
 }
 
