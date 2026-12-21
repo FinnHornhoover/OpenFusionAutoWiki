@@ -24,7 +24,7 @@ export interface ArmorConflict {
 
 const type = (item: ItemSetItem) => Number(String(item.id).split('-')[0]);
 const idOrder = (a: ItemSetItem, b: ItemSetItem) => String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
-const explicitCollection = (name: string) => /\b(?:code items|(?:hard )?gold exclusives)\b/i.test(name);
+const explicitCollection = (name: string) => /\b(?:code items?|(?:hard )?gold exclusives)\b/i.test(name);
 const pluralCollection = (name: string) => /\bsets\b/i.test(name);
 
 /** Build definitions from membership, never from item-name prefixes or catalog display order. */

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = process.cwd();
 const port = Number(process.env.PORT || 8787);
-const allBuildSource = 'beta-20111013-fixed';
+const allBetaBuildSource = 'beta-20111013-fixed';
 const fixedDataDir = join(root, 'fixed_data');
 const publicDir = join(root, 'site', 'public');
 const buildsPath = join(publicDir, 'builds.json');
@@ -85,7 +85,7 @@ function associatedIds(sets) {
 async function stateFor(build) {
   const builds = await loadBuilds();
   const mode = build === 'all' ? 'all' : 'single';
-  const sourceBuild = mode === 'all' ? allBuildSource : build;
+  const sourceBuild = mode === 'all' ? allBetaBuildSource : build;
   if (!sourceBuild || !builds.some((b) => b.slug === sourceBuild)) throw new Error(`Unknown build: ${sourceBuild}`);
   const [items, sets] = await Promise.all([loadItems(sourceBuild), loadSets(sourceBuild)]);
   return { builds, mode, build, sourceBuild, items, sets: normalizeSets(sets), associated: [...associatedIds(sets)] };
@@ -141,11 +141,11 @@ async function saveBuildPair(build, sets) {
   return result;
 }
 
-async function saveAllBuilds(sourceSets) {
+async function saveAllBetaBuilds(sourceSets) {
   const builds = await loadBuilds();
   const result = [];
 
-  for (const build of builds) {
+  for (const build of builds.filter((build) => build.slug.startsWith('beta-'))) {
     const targetItems = await loadItems(build.slug);
     const targetIds = new Set(targetItems.map((item) => String(item.id)));
     const targetSets = {};
@@ -186,7 +186,7 @@ function serveStatic(req, res, url) {
 async function handleApi(req, res, url) {
   try {
     if (req.method === 'GET' && url.pathname === '/api/state') {
-      const build = url.searchParams.get('build') || allBuildSource;
+      const build = url.searchParams.get('build') || allBetaBuildSource;
       return json(res, 200, await stateFor(build));
     }
     if (req.method === 'POST' && url.pathname === '/api/save') {
@@ -195,7 +195,7 @@ async function handleApi(req, res, url) {
       const mode = build === 'all' ? 'all' : 'single';
       const sets = normalizeSets(payload.sets || {});
       if (mode === 'all') {
-        const results = await saveAllBuilds(sets);
+        const results = await saveAllBetaBuilds(sets);
         return json(res, 200, { ok: true, mode, results });
       }
       if (!build) return json(res, 400, { ok: false, error: 'Missing build' });
@@ -309,7 +309,7 @@ const rarityRank = new Map(['Common','Uncommon','Rare','Ultra Rare','Amazing!'].
 function reviewStats(){ const sets=Object.values(state.sets); return { reviewed: sets.filter(s=>s.reviewed).length, total: sets.length }; }
 function updateReviewCount(){ const stats=reviewStats(); els.reviewCount.textContent=stats.reviewed.toLocaleString()+' / '+stats.total.toLocaleString()+' reviewed'; }
 function updateModeControls(){ els.unreviewBtn.disabled = state.build === 'all'; }
-function setDirty(value=true){ state.dirty=value; els.status.textContent = value ? 'Unsaved changes' : (state.build === 'all' ? 'All builds mode' : state.sourceBuild); els.status.className = 'status' + (value ? ' dirty' : ''); updateReviewCount(); updateModeControls(); }
+function setDirty(value=true){ state.dirty=value; els.status.textContent = value ? 'Unsaved changes' : (state.build === 'all' ? 'All beta builds mode' : state.sourceBuild); els.status.className = 'status' + (value ? ' dirty' : ''); updateReviewCount(); updateModeControls(); }
 function toast(msg){ els.toast.textContent=msg; els.toast.hidden=false; setTimeout(()=>{ els.toast.hidden=true; }, 6500); }
 function sortedSets(){ return Object.values(state.sets).sort((a,b)=>Number(Boolean(a.reviewed))-Number(Boolean(b.reviewed)) || a.name.localeCompare(b.name, undefined, {numeric:true}) || a.id-b.id); }
 function associated(){ const ids=new Set(); for(const set of Object.values(state.sets)) for(const id of set.items||[]) ids.add(id); return ids; }
@@ -319,7 +319,7 @@ function compareItems(a,b){ const ta=itemType(a), tb=itemType(b); return (typeRa
 function currentSet(){ return state.selectedSetId == null ? null : state.sets[String(state.selectedSetId)] || null; }
 function clearSearches(){ els.setSearch.value=''; els.itemSearch.value=''; }
 function selectSet(id){ state.selectedSetId=id; clearSearches(); render(); }
-function renderBuilds(){ els.buildSelect.innerHTML = '<option value="all">All builds (source: beta-20111013-fixed)</option>' + state.builds.map(b=>'<option value="'+b.slug+'">'+b.displayName+'</option>').join(''); els.buildSelect.value=state.build; }
+function renderBuilds(){ els.buildSelect.innerHTML = '<option value="all">All beta builds (source: beta-20111013-fixed)</option>' + state.builds.map(b=>'<option value="'+b.slug+'">'+b.displayName+'</option>').join(''); els.buildSelect.value=state.build; }
 function renderSets(){ const q=els.setSearch.value.trim().toLowerCase(); const rows=sortedSets().filter(s=>!q || s.name.toLowerCase().includes(q) || String(s.id)===q); els.setList.innerHTML = rows.length ? '' : '<div class="empty">No sets.</div>'; for(const set of rows){ const btn=document.createElement('button'); btn.className='row set-row'+(String(set.id)===String(state.selectedSetId)?' selected':''); btn.innerHTML='<span class="review-mark"></span><span><span class="name"></span><br><span class="meta"></span></span><span class="badge"></span>'; btn.querySelector('.review-mark').textContent=set.reviewed?'✓':''; btn.querySelector('.name').textContent=set.name; btn.querySelector('.meta').textContent='Set '+set.id; btn.querySelector('.badge').textContent=(set.items?.length||0)+' items'; btn.onclick=()=>{ selectSet(set.id); }; els.setList.appendChild(btn); } updateReviewCount(); }
 function renderSelectedSet(){ const set=currentSet(); if(!set){ els.selectedSet.innerHTML='<div class="meta">Select a set before adding items.</div>'; els.deleteSetBtn.disabled=true; return; } els.deleteSetBtn.disabled=(set.items?.length||0)>0; const wrap=document.createElement('div'); const title=document.createElement('div'); title.className='selected-set-title'; title.innerHTML='<div><strong></strong><div class="meta"></div></div><button class="review-toggle" type="button"></button><button>Rename</button>'; title.querySelector('strong').textContent=set.name; title.querySelector('.meta').textContent='Set '+set.id+' · '+(set.items?.length||0)+' items'; const reviewBtn=title.querySelector('.review-toggle'); reviewBtn.textContent=set.reviewed?'✓ Reviewed':'Mark reviewed'; reviewBtn.classList.toggle('active', Boolean(set.reviewed)); reviewBtn.onclick=()=>{ set.reviewed=!set.reviewed; setDirty(); render(); }; title.querySelector('button:last-child').onclick=()=>renameSet(set); wrap.append(title); els.selectedSet.replaceChildren(wrap); }
 function renderItems(){ const set=currentSet(); const q=els.itemSearch.value.trim().toLowerCase(); const used=associated(); const matches=item=>!q || (item.name+' '+item.id+' '+item.type+' '+item.displayType+' '+item.rarity).toLowerCase().includes(q); const inSetRows=set ? state.items.filter(item=>set.items?.includes(item.id) && matches(item)).sort(compareItems) : []; let otherRows=state.items.filter(item=>!set?.items?.includes(item.id) && matches(item)); if(els.hideAssociated.checked) otherRows=otherRows.filter(item=>!used.has(item.id)); otherRows.sort(compareItems); const rows=[...inSetRows,...otherRows]; els.itemCount.textContent=rows.length.toLocaleString()+' shown'; els.itemList.innerHTML=''; if(!rows.length){ els.itemList.innerHTML='<div class="empty">No items.</div>'; return; } const renderHeader=text=>{ const h=document.createElement('div'); h.className='list-section-title'; h.textContent=text; els.itemList.appendChild(h); }; const renderRow=item=>{ const inSet=Boolean(set?.items?.includes(item.id)); const inAny=used.has(item.id); const btn=document.createElement('button'); btn.className='row item-row'+(inSet?' selected':'')+(item.obtainable===false?' unobtainable':''); btn.disabled=!set; btn.innerHTML='<img class="icon" alt="" loading="lazy"><span><span class="name"></span><br><span class="meta"></span></span><span class="badge item-id"></span><span class="badge item-action"></span>'; btn.querySelector('img').src=item.icon?'/icons/'+item.icon:''; btn.querySelector('.name').textContent=item.name; btn.querySelector('.meta').textContent=[itemType(item),'Lv '+item.contentLevel,item.rarity,item.obtainable===false?'Unobtainable':'Obtainable'].filter(Boolean).join(' · '); btn.querySelector('.item-id').textContent=item.id; const action=btn.querySelector('.item-action'); action.textContent=inSet?'Remove':(item.obtainable===false?'Unobtainable':(inAny?'Has set':'Add')); if(item.obtainable===false) action.classList.add('warn'); btn.onclick=()=>{ if(!set) return; if(inSet) removeItem(set,item.id); else addItem(set,item.id); }; els.itemList.appendChild(btn); }; if(inSetRows.length){ renderHeader('In selected set'); inSetRows.forEach(renderRow); } if(otherRows.length){ if(inSetRows.length) renderHeader('Other items'); otherRows.forEach(renderRow); } }
