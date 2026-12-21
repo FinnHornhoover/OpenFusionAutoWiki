@@ -16,6 +16,7 @@ import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
 import type { InventoryGroups } from '../data/inventorySortGroups';
 import { describePlannerDrops, matchesPlannerDropRarity, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
+import { scrollSelectionEdges, selectionScrollBounds } from '../data/inventorySelectionScroll';
 import './InventoryPlanner.css';
 
 const describeItem = (item: ItemIndexEntry): string => `${item.displayType ?? item.type} Lv ${item.requiredLevel} ${item.rarity} ${item.gender}${item.obtainable ? '' : ' Unobtainable'} ${item.id}`;
@@ -99,6 +100,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const [message, setMessage] = useState('');
   const [marquee, setMarquee] = useState<Marquee | null>(null);
   const marqueeRef = useRef<Marquee | null>(null);
+  const marqueePointer = useRef<{ surface: HTMLDivElement; x: number; y: number } | null>(null);
+  const marqueeFrame = useRef<number | null>(null);
   const moved = useRef(false);
   const skipClick = useRef(false);
   const itemPress = useRef<ItemPress | null>(null);
@@ -191,6 +194,22 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       document.removeEventListener('pointerup', end, true); document.removeEventListener('pointercancel', end, true);
       document.removeEventListener('scroll', cancel, true); document.removeEventListener('visibilitychange', cancel);
       document.removeEventListener('click', click, true); window.removeEventListener('blur', cancel);
+    };
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => {
+      const pointer = marqueePointer.current;
+      if (pointer) updateMarquee(pointer.surface, pointer.x, pointer.y);
+    };
+    const cancel = () => cancelMarquee();
+    document.addEventListener('scroll', refresh, true);
+    document.addEventListener('visibilitychange', cancel);
+    window.addEventListener('resize', refresh);
+    window.addEventListener('blur', cancel);
+    return () => {
+      cancelMarquee(); document.removeEventListener('scroll', refresh, true);
+      document.removeEventListener('visibilitychange', cancel); window.removeEventListener('resize', refresh); window.removeEventListener('blur', cancel);
     };
   }, []);
 
@@ -563,35 +582,55 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     </button>;
   }
 
+  function cancelMarquee() {
+    const gesture = marqueeRef.current, pointer = marqueePointer.current;
+    marqueeRef.current = null; marqueePointer.current = null; setMarquee(null);
+    if (marqueeFrame.current !== null) cancelAnimationFrame(marqueeFrame.current);
+    marqueeFrame.current = null;
+    if (gesture && pointer?.surface.hasPointerCapture(gesture.pointerId)) pointer.surface.releasePointerCapture(gesture.pointerId);
+  }
+
   function startMarquee(event: PointerEvent<HTMLDivElement>, area: string) {
     if (event.pointerType !== 'mouse' || event.button !== 2 || dragging) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const surface = event.currentTarget, bounds = surface.getBoundingClientRect();
     // Leave scrollbar tracks to the browser rather than capturing their pointer.
-    if (event.clientX >= bounds.left + event.currentTarget.clientLeft + event.currentTarget.clientWidth
-      || event.clientY >= bounds.top + event.currentTarget.clientTop + event.currentTarget.clientHeight) return;
-    const x = event.clientX - bounds.left + event.currentTarget.scrollLeft;
-    const y = event.clientY - bounds.top + event.currentTarget.scrollTop;
+    if (event.clientX >= bounds.left + surface.clientLeft + surface.clientWidth
+      || event.clientY >= bounds.top + surface.clientTop + surface.clientHeight) return;
+    const x = event.clientX - bounds.left - surface.clientLeft + surface.scrollLeft;
+    const y = event.clientY - bounds.top - surface.clientTop + surface.scrollTop;
     const item = area === 'staging' ? null : (event.target as HTMLElement).closest<HTMLElement>('.planner-slot[data-filled="true"]');
     const value: Marquee = { area, x, y, endX: x, endY: y, pointerId: event.pointerId,
       editTarget: item ? { index: Number(item.dataset.index), opener: item } : undefined,
       additive: (event.ctrlKey || event.metaKey || event.shiftKey) && selection?.area === area ? selection.indices : [] };
-    event.preventDefault();
-    marqueeRef.current = value; moved.current = false;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault(); cancelMarquee();
+    marqueeRef.current = value; marqueePointer.current = { surface, x: event.clientX, y: event.clientY }; moved.current = false;
+    surface.setPointerCapture(event.pointerId);
+    let previous = performance.now();
+    const tick = (now: number) => {
+      marqueeFrame.current = null;
+      const pointer = marqueePointer.current;
+      if (!pointer || !marqueeRef.current || !pointer.surface.isConnected) { cancelMarquee(); return; }
+      if (moved.current && scrollSelectionEdges(pointer.surface, pointer.x, pointer.y, Math.min(32, now - previous), toolbarRef.current)) {
+        updateMarquee(pointer.surface, pointer.x, pointer.y);
+      }
+      previous = now; marqueeFrame.current = requestAnimationFrame(tick);
+    };
+    marqueeFrame.current = requestAnimationFrame(tick);
   }
 
-  function moveMarquee(event: PointerEvent<HTMLDivElement>) {
+  function updateMarquee(surface: HTMLDivElement, x: number, y: number) {
     const start = marqueeRef.current;
-    if (!start || start.pointerId !== event.pointerId) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const scrollX = event.currentTarget.scrollLeft, scrollY = event.currentTarget.scrollTop;
-    const next = { ...start, endX: Math.max(0, Math.min(event.clientX - bounds.left, bounds.width)) + scrollX,
-      endY: Math.max(0, Math.min(event.clientY - bounds.top, bounds.height)) + scrollY };
+    if (!start || !surface.isConnected) return;
+    const bounds = surface.getBoundingClientRect(), visible = selectionScrollBounds(surface, toolbarRef.current);
+    if (visible.right <= visible.left || visible.bottom <= visible.top) return;
+    const originX = bounds.left + surface.clientLeft - surface.scrollLeft, originY = bounds.top + surface.clientTop - surface.scrollTop;
+    const next = { ...start, endX: Math.max(visible.left, Math.min(x, visible.right)) - originX,
+      endY: Math.max(visible.top, Math.min(y, visible.bottom)) - originY };
     if (!moved.current && Math.hypot(next.endX - start.x, next.endY - start.y) < 5) return;
     moved.current = true; marqueeRef.current = next; setMarquee(next);
-    const left = Math.min(next.x, next.endX) + bounds.left - scrollX, right = Math.max(next.x, next.endX) + bounds.left - scrollX;
-    const top = Math.min(next.y, next.endY) + bounds.top - scrollY, bottom = Math.max(next.y, next.endY) + bounds.top - scrollY;
-    const indices = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-filled="true"]')].filter((node) => {
+    const left = Math.min(next.x, next.endX) + originX, right = Math.max(next.x, next.endX) + originX;
+    const top = Math.min(next.y, next.endY) + originY, bottom = Math.max(next.y, next.endY) + originY;
+    const indices = [...surface.querySelectorAll<HTMLElement>('[data-filled="true"]')].filter((node) => {
       const rect = node.getBoundingClientRect();
       return rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top;
     }).map((node) => Number(node.dataset.index));
@@ -599,11 +638,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     setSelection(combined.length ? { area: start.area, indices: combined, anchor: combined[0] } : null);
   }
 
+  function moveMarquee(event: PointerEvent<HTMLDivElement>) {
+    if (marqueeRef.current?.pointerId !== event.pointerId) return;
+    marqueePointer.current = { surface: event.currentTarget, x: event.clientX, y: event.clientY };
+    updateMarquee(event.currentTarget, event.clientX, event.clientY);
+  }
+
   function endMarquee(event: PointerEvent<HTMLDivElement>) {
     const gesture = marqueeRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    marqueeRef.current = null; setMarquee(null);
+    cancelMarquee();
     if (event.type === 'pointerup' && !moved.current && gesture.editTarget) {
       editItem(gesture.area, gesture.editTarget.index, gesture.editTarget.opener);
     }
@@ -741,7 +785,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const gridHandlers = (area: string) => ({
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => startMarquee(event, area),
     onPointerMove: moveMarquee, onPointerUp: endMarquee,
-    onPointerCancel: () => { marqueeRef.current = null; setMarquee(null); },
+    onPointerCancel: endMarquee, onLostPointerCapture: endMarquee,
     onContextMenu: (event: MouseEvent<HTMLDivElement>) => event.preventDefault(),
   });
 
@@ -843,7 +887,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
               </button>
               <button type="button" className="planner-layout-button" aria-label={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
                 title={`Use ${stagingLayout === 'vertical' ? 'horizontal' : 'vertical'} staging lanes`}
-                onClick={() => { setStagingLayout((layout) => layout === 'vertical' ? 'horizontal' : 'vertical'); setMarquee(null); marqueeRef.current = null; }}>
+                onClick={() => { setStagingLayout((layout) => layout === 'vertical' ? 'horizontal' : 'vertical'); cancelMarquee(); }}>
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                   {stagingLayout === 'vertical'
                     ? <><rect x="3" y="3" width="18" height="4" rx="1" /><rect x="3" y="10" width="18" height="4" rx="1" /><rect x="3" y="17" width="18" height="4" rx="1" /></>
@@ -857,8 +901,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           <div className="planner-staging-frame" ref={stagingFrameRef} data-layout={stagingLayout}>
             <div ref={stagingRef} className={`planner-staging${hover === 'staging' ? ' is-drop-target' : ''}`} data-layout={stagingLayout}
               role="region" tabIndex={0} aria-label="Unplaced items" onPointerDown={startStagingPan} onPointerMove={moveStagingPan} onPointerUp={endStagingPan}
-              onPointerCancel={(event) => { endStagingPan(event); marqueeRef.current = null; setMarquee(null); }}
-              onLostPointerCapture={(event) => { if (stagingPan.current?.pointerId === event.pointerId) endStagingPan(event); }}
+              onPointerCancel={endStagingPan} onLostPointerCapture={endStagingPan}
               onContextMenu={(event) => event.preventDefault()}
               onClickCapture={(event) => {
                 if (suppressStagingClick.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); suppressStagingClick.current = false; }

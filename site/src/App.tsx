@@ -13,6 +13,7 @@ import Combinations from './pages/Combinations';
 import Outfits from './pages/Outfits';
 import InventoryPlanner from './pages/InventoryPlanner';
 import TopicsIndex from './pages/TopicsIndex';
+import { useShadowScroll } from './data/useShadowScroll';
 
 function PreviousTopicsRoute() {
   const { build, id } = useParams();
@@ -21,6 +22,7 @@ function PreviousTopicsRoute() {
 }
 
 export default function App() {
+  useShadowScroll();
   const isWorldMap = useMatch('/:build/map');
   return (
     <div className={isWorldMap ? 'app app-world-map' : 'app'}>
