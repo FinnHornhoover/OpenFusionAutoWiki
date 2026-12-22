@@ -406,7 +406,6 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   function place(source: PlannerSelection, area: string, index: number) {
-    if (area === 'staging') return;
     const next = placeSelection(plan, source, area, index, containers, stagingPositions, itemMap, build);
     if (next) commit(next);
   }
@@ -437,7 +436,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     if (itemPress.current) { event.preventDefault(); return; }
     if (marqueeRef.current || (area === 'staging' && (stagingTouch.current || stagingPan.current))) { event.preventDefault(); return; }
     const source = selection?.area === area && selection.indices.includes(index) ? { ...selection, anchor: index } : { area, indices: [index], anchor: index };
-    event.dataTransfer.effectAllowed = area === 'staging' ? 'copyMove' : 'move';
+    event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-inventory-planner', 'items');
     if (area === 'staging' && source.indices.length === 1) {
       const bounds = event.currentTarget.getBoundingClientRect();
@@ -494,7 +493,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       && !placeSelection(plan, dragging, area, index, containers, stagingPositions, itemMap, build)) {
       event.dataTransfer.dropEffect = 'none'; setHover(null); return;
     }
-    event.dataTransfer.dropEffect = area === 'staging' && dragging.area !== 'staging' ? 'none' : !area.startsWith('trash:') && area !== 'staging' && dragging.area === 'staging' ? 'copy' : 'move';
+    event.dataTransfer.dropEffect = 'move';
     setHover(index === undefined ? area : `${area}:${index}`);
   }
 
@@ -512,14 +511,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   function stagingSeparator(lane: StagingLane, position: number) {
     const target = `insert:${lane.id}:${position}`;
     const canReorder = dragging?.area === 'staging' && dragging.indices.length > 0
-      && dragging.indices.every((index) => stagingLaneByIndex.get(index) === lane.id);
+      && dragging.indices.some((index) => stagingLaneByIndex.get(index) === lane.id);
     return <div className={`planner-staging-separator${position === lane.cells.length ? ' is-last' : ''}${canReorder ? ' is-drop-enabled' : ''}${hover === target ? ' is-insertion-target' : ''}`}
       data-insert-lane={lane.id} data-insert-position={position} aria-hidden="true"
       onDragOver={(event) => {
+        if (dragging && dragging.area !== 'staging') { allowDrop(event, 'staging'); return; }
         if (!canReorder) { rejectStagingDrop(event); return; }
         event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; setHover(target);
       }} onDragLeave={() => setHover((value) => value === target ? null : value)} onDrop={(event) => {
         event.preventDefault(); event.stopPropagation();
+        if (dragging && dragging.area !== 'staging') { drop(event, 'staging', plan.staging.length); return; }
         if (canReorder && dragging) {
           const next = placeStagingSelection(plan, dragging, lane.id, position, itemMap, true);
           if (next) commit(next);
@@ -530,7 +531,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function placeStagingAt(lane: string, position: number) {
     if (skipClick.current) { skipClick.current = false; return; }
-    if (selection?.area !== 'staging') return;
+    if (!selection) return;
+    if (selection.area !== 'staging') { place(selection, 'staging', plan.staging.length); return; }
     const next = placeStagingSelection(plan, selection, lane, position, itemMap);
     if (next) commit(next);
   }
@@ -541,10 +543,12 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       data-staging-empty data-lane={lane.id} data-position={position} data-filled="false" aria-label={label} title={label}
       onClick={() => placeStagingAt(lane.id, position)}
       onDragOver={(event) => {
+        if (dragging && dragging.area !== 'staging') { allowDrop(event, 'staging'); return; }
         if (!dragging || !placeStagingSelection(plan, dragging, lane.id, position, itemMap)) { rejectStagingDrop(event); return; }
         event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'move'; setHover(target);
       }} onDragLeave={() => setHover((value) => value === target ? null : value)} onDrop={(event) => {
         event.preventDefault(); event.stopPropagation();
+        if (dragging && dragging.area !== 'staging') { drop(event, 'staging', plan.staging.length); return; }
         if (dragging) {
           const next = placeStagingSelection(plan, dragging, lane.id, position, itemMap);
           if (next) commit(next);
@@ -756,8 +760,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         if (area === 'staging' && !(event.target as HTMLElement).closest('[data-staging-grip]')) { event.preventDefault(); return; }
         startDrag(event, selectionArea, selectionIndex);
       }} onDragEnd={finishDrag}
-      onDragOver={(event) => area === 'staging' ? rejectStagingDrop(event) : allowDrop(event, selectionArea, selectionIndex)}
-      onDrop={(event) => area === 'staging' ? rejectStagingDrop(event) : drop(event, selectionArea, selectionIndex)}
+      onDragOver={(event) => {
+        if (area !== 'staging') allowDrop(event, selectionArea, selectionIndex);
+        else if (dragging?.area !== 'staging') allowDrop(event, 'staging');
+        else rejectStagingDrop(event);
+      }} onDrop={(event) => {
+        if (area !== 'staging') drop(event, selectionArea, selectionIndex);
+        else if (dragging?.area !== 'staging') drop(event, 'staging', plan.staging.length);
+        else rejectStagingDrop(event);
+      }}
       onPointerDown={(event) => { if (id) startItemPress(event, selectionArea, selectionIndex); }}
       onClick={() => pick(selectionArea, selectionIndex)}
       onContextMenu={(event) => {
@@ -910,7 +921,14 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
               onClickCapture={(event) => {
                 if (suppressStagingClick.current && event.detail !== 0) { event.preventDefault(); event.stopPropagation(); suppressStagingClick.current = false; }
               }}
-              onDragOver={rejectStagingDrop} onDrop={(event) => { rejectStagingDrop(event); finishDrag(); }}>
+              onClick={(event) => {
+                if (selection && selection.area !== 'staging' && (event.target === event.currentTarget || (event.target as HTMLElement).classList.contains('planner-staging-lanes'))) place(selection, 'staging', plan.staging.length);
+              }} onKeyDown={(event) => {
+                if (event.target === event.currentTarget && selection && selection.area !== 'staging' && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault(); place(selection, 'staging', plan.staging.length);
+                }
+              }}
+              onDragOver={(event) => allowDrop(event, 'staging')} onDrop={(event) => drop(event, 'staging', plan.staging.length)}>
               <div className="planner-staging-lanes">
                 {stagingLanes.map((lane) => <section className="planner-staging-lane" key={lane.id} data-lane={lane.id} aria-label={lane.name}>
                   <h3><span>{lane.name}</span></h3>

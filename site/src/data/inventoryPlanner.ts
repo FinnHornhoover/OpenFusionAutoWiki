@@ -160,16 +160,29 @@ export function addStagingItems(state: PlannerState, ids: readonly string[], ite
   return { ...state, staging: [...ids, ...state.staging], stagingOffsets: [...added, ...previous.map((position) => position + height)] };
 }
 
-/** Move inside a lane: separators insert; empty cells retain the selected offsets. */
+/** Move along the shared staging axis, retaining item lanes and multi-lane spacing. */
 export function placeStagingSelection(state: PlannerState, selection: PlannerSelection, laneId: string, position: number,
   items: ReadonlyMap<string, { typeId: number }>, insert = false): PlannerState | null {
   if (selection.area !== 'staging' || !Number.isSafeInteger(position) || position < 0 || position > MAX_STAGING_OFFSET) return null;
   const lanes = plannerStagingLanes(state.staging, items, state.stagingOffsets), lane = lanes.find((entry) => entry.id === laneId);
   const selected = new Set(selection.indices.filter((index) => state.staging[index]));
-  if (!lane || !selected.size || [...selected].some((index) => !lane.indices.includes(index))) return null;
+  if (!lane || !selected.size || !lane.indices.some((index) => selected.has(index))) return null;
+  const selectedLanes = lanes.filter((entry) => entry.indices.some((index) => selected.has(index)));
   const offsets = stagingCellOffsets(state.staging, items, state.stagingOffsets);
-  const indices = lane.indices.filter((index) => selected.has(index));
-  if (insert) {
+  const indices = selectedLanes.flatMap((entry) => entry.indices.filter((index) => selected.has(index)));
+  if (insert && selectedLanes.length > 1) {
+    if (position > lane.cells.length) return null;
+    const start = Math.min(...indices.map((index) => offsets[index]));
+    const width = Math.max(...indices.map((index) => offsets[index])) - start + 1;
+    for (const entry of selectedLanes) for (const index of entry.indices) {
+      const target = selected.has(index) ? position + offsets[index] - start : offsets[index] >= position ? offsets[index] + width : offsets[index];
+      if (target > MAX_STAGING_OFFSET) return null;
+    }
+    for (const entry of selectedLanes) for (const index of entry.indices) {
+      if (selected.has(index)) offsets[index] = position + offsets[index] - start;
+      else if (offsets[index] >= position) offsets[index] += width;
+    }
+  } else if (insert) {
     if (position > lane.cells.length) return null;
     const cells = lane.cells.filter((index) => index === null || !selected.has(index));
     const target = position - indices.filter((index) => offsets[index] < position).length;
@@ -177,8 +190,10 @@ export function placeStagingSelection(state: PlannerState, selection: PlannerSel
     cells.forEach((index, offset) => { if (index !== null) offsets[index] = offset; });
   } else {
     const anchor = selected.has(selection.anchor) ? selection.anchor : indices[0], delta = position - offsets[anchor];
-    const occupied = new Set(lane.indices.filter((index) => !selected.has(index)).map((index) => offsets[index]));
-    if (indices.some((index) => offsets[index] + delta < 0 || offsets[index] + delta > MAX_STAGING_OFFSET || occupied.has(offsets[index] + delta))) return null;
+    for (const entry of selectedLanes) {
+      const occupied = new Set(entry.indices.filter((index) => !selected.has(index)).map((index) => offsets[index]));
+      if (entry.indices.some((index) => selected.has(index) && (offsets[index] + delta < 0 || offsets[index] + delta > MAX_STAGING_OFFSET || occupied.has(offsets[index] + delta)))) return null;
+    }
     indices.forEach((index) => { offsets[index] += delta; });
   }
   return { ...state, stagingOffsets: stagingCellOffsets(state.staging, items, offsets) };
@@ -311,23 +326,23 @@ export function removeSelection(state: PlannerState, selection: PlannerSelection
   return { ...state, slots, ...(slotMetadata ? { slotMetadata } : {}) };
 }
 
-/** Place fitting offsets; staging copies, while grid moves retain displaced items. */
+/** Move fitting offsets; grid moves retain displaced items, and staging stores plain appearances. */
 export function placeSelection(state: PlannerState, selection: PlannerSelection, target: string, index: number, containers: PlannerContainer[], stagingPositions?: ReadonlyMap<number, PlannerPoint>, items?: ReadonlyMap<string, unknown>, build = ''): PlannerState | null {
   const source = plannerAreaItems(state, selection.area);
   const indices = [...new Set(selection.indices)].filter((i) => source[i]).sort((a, b) => a - b);
   if (!indices.length) return null;
   if (target === 'staging') {
-    if (selection.area !== 'staging') return null;
-    if (state.stagingOffsets) {
-      const lane = plannerStagingLanes(state.staging, new Map(), state.stagingOffsets).find((entry) => entry.indices.includes(indices[0]));
-      if (!lane) return null;
-      const position = index === state.staging.length ? lane.cells.length : lane.cells.indexOf(index);
-      return placeStagingSelection(state, selection, lane.id, position, new Map(), true);
+    if (selection.area !== 'staging') {
+      const ids = indices.map((from) => plannerAppearanceId(state, selection.area, from)!);
+      return addStagingItems(removeSelection(state, { ...selection, indices }), ids, new Map());
     }
-    const remaining = state.staging.filter((_, i) => !indices.includes(i));
-    const insert = index - indices.filter((i) => i < index).length;
-    remaining.splice(insert, 0, ...indices.map((i) => source[i]!));
-    return { ...state, staging: remaining };
+    const lanes = plannerStagingLanes(state.staging, new Map(), state.stagingOffsets);
+    const anchor = indices.includes(selection.anchor) ? selection.anchor : indices[0];
+    const lane = lanes.find((entry) => entry.indices.includes(anchor));
+    if (!lane) return null;
+    const offsets = stagingCellOffsets(state.staging, new Map(), state.stagingOffsets);
+    const position = index === state.staging.length ? lane.cells.length : offsets[index];
+    return placeStagingSelection(state, selection, lane.id, position, new Map(), true);
   }
   const canvas: PlannerContainer = { id: plannerInventoryCanvas, name: 'Inventory', columns: 6, size: 60 };
   const destination = target === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === target)!;
@@ -380,7 +395,8 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     origin ? plannerItemMetadata(state, selection.area, from, items, build)! : defaultItemMetadata(source[from]!, items, build)));
   // A swap out of a worn slot must not leave an incompatible displaced item in it.
   if (slots.equipment?.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
-  return { ...state, slots, slotMetadata };
+  const next = { ...state, slots, slotMetadata };
+  return origin ? next : removeSelection(next, { ...selection, indices: fitted.map(({ from }) => from) });
 }
 
 export function planCsv(state: PlannerState, containers: PlannerContainer[], build: string, items: ReadonlyMap<string, { name: string }>): string {
