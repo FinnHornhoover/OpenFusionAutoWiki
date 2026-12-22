@@ -14,6 +14,7 @@ import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
 import { addStagingItems, clearPlannerAreas, editPlannerItem, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
+import { useItemTradeability } from '../data/itemTradeability';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
 import type { InventoryGroups } from '../data/inventorySortGroups';
 import { describePlannerDrops, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
@@ -132,6 +133,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }, [containers, plan.slots, plan.slotMetadata]);
   const canUndo = history.past.some((state) => !samePlannerState(state, plan, itemMap));
   const canRedo = history.future.some((state) => !samePlannerState(state, plan, itemMap));
+  const plannedItems = useMemo(() => {
+    const ids = new Set(plan.staging);
+    for (const [area, slots] of Object.entries(plan.slots)) slots.forEach((id, index) => {
+      if (!id) return;
+      ids.add(id); const appearance = plannerAppearanceId(plan, area, index); if (appearance) ids.add(appearance);
+    });
+    return [...ids].flatMap(id => { const item = itemMap.get(id); return item ? [item] : []; });
+  }, [plan.staging, plan.slots, plan.slotMetadata, itemMap]);
+  const tradeability = useItemTradeability(build, plannedItems);
   const stagingLanes = useMemo(() => plannerStagingLanes(plan.staging, itemMap, plan.stagingOffsets), [plan.staging, plan.stagingOffsets, itemMap]);
   const stagingPositions = useMemo(() => plannerStagingPositions(stagingLanes, stagingLayout), [stagingLanes, stagingLayout]);
   const stagingLaneByIndex = useMemo(() => new Map(stagingLanes.flatMap((lane) => lane.indices.map((index) => [index, lane.id] as const))), [stagingLanes]);
@@ -732,18 +742,20 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const metadata = plannerItemMetadata(plan, area, index, itemMap, build);
     const appearanceId = id && metadata ? combinedAppearance(id, metadata.opt) : undefined;
     const appearance = appearanceId ? itemMap.get(appearanceId) ?? item : item;
+    const untradeable = Boolean(appearanceId || id && tradeability.values.get(id) === false);
+    const tradeText = untradeable ? 'Untradeable' : '';
     const showCount = metadata && !appearanceId && ((item?.maxStack ?? 0) > 1 || metadata.opt !== 1);
     const describeMetadata = () => metadata ? [
       showCount ? `Stack count: ${metadata.opt}` : '',
       appearanceId ? `Combined with stats item: ${id}${item ? ` ${item.name}` : ''}` : '',
-      expiryLabel(metadata.timeLimit),
+      metadata.timeLimit !== 0 ? expiryLabel(metadata.timeLimit) : '',
     ].filter(Boolean).join('\n') : '';
     const metadataText = describeMetadata();
-    const hoverText = (summary = metadataText) => `${appearance ? itemHover(appearance, item ?? appearance) : id ?? `${label} Empty`}${summary ? `\n${summary}` : ''}`;
+    const hoverText = (summary = metadataText) => `${appearance ? itemHover(appearance, item ?? appearance) : id ?? `${label} Empty`}${tradeText ? `\n${tradeText}` : ''}${summary ? `\n${summary}` : ''}`;
     const refreshHover = (node: HTMLButtonElement) => {
-      if (!metadata) return;
       const summary = describeMetadata();
-      node.title = hoverText(summary); node.setAttribute('aria-description', summary);
+      node.title = hoverText(summary);
+      if (metadata) node.setAttribute('aria-description', [tradeText, summary].filter(Boolean).join('\n'));
     };
     const worn = area === 'equipment' ? plannerWornSlots[index] : undefined;
     const label = area === 'staging' ? `Staging item ${index + 1}` : worn ? `Worn ${worn.name}` : `${containers.find((c) => c.id === area)!.name} slot ${index + 1}`;
@@ -753,8 +765,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const locations = area === 'staging' && id ? itemLocations.get(id) ?? [] : [];
     return <button type="button" key={`${area}-${index}`} className={`planner-slot${area === 'staging' ? ' planner-staged-item' : ''}${selected ? ' is-selected' : ''}${hover === `${selectionArea}:${selectionIndex}` ? ' is-drop-target' : ''}`}
       data-index={selectionIndex} data-filled={Boolean(id)} aria-label={`${label}: ${id ? appearance?.name ?? id : 'Empty'}`} aria-pressed={Boolean(selected)}
-      aria-description={area === 'staging' ? locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : undefined
-        : metadataText || undefined}
+      aria-description={[tradeText, area === 'staging' ? locations.length ? `In ${locations.map((container) => container.name).join(', ')}` : '' : metadataText].filter(Boolean).join('\n') || undefined}
       title={hoverText()} onMouseEnter={(event) => refreshHover(event.currentTarget)} onFocus={(event) => refreshHover(event.currentTarget)}
       draggable={area !== 'staging' && Boolean(id)} onDragStart={(event) => {
         if (area === 'staging' && !(event.target as HTMLElement).closest('[data-staging-grip]')) { event.preventDefault(); return; }
@@ -786,6 +797,9 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         }
       }}>
       {id && (appearance ? <Icon src={appearance.icon} size={64} className="planner-item-icon" /> : <span className="planner-unknown">{id}</span>)}
+      {untradeable && <span className="planner-untradeable-badge" title="Untradeable" aria-label="Untradeable item">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+      </span>}
       {appearanceId && <img className="planner-combination-badge" src="/ui/combined_item_icon.png" alt="Combined" draggable={false} />}
       {showCount && <span className="planner-stack-count">{metadata.opt}</span>}
       {metadata && metadata.timeLimit !== 0 && <span className="planner-time-badge" title={expiryLabel(metadata.timeLimit)} aria-label="Time-limited item">
@@ -882,6 +896,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       </div>
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
+      {tradeability.error && <p role="alert">{tradeability.error} <button type="button" onClick={tradeability.retry}>Retry</button></p>}
       <div className="planner-header-content" id={headerContentId} hidden={headerCollapsed}>
         <div className="planner-search-row">
           <ItemSearch label="Planner items, sets, monster drops or racing drops" placeholder="Search items / sets / monster drops / racing drops..." noMatchesText="No matching items, sets or drops."

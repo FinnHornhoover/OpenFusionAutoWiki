@@ -8,8 +8,11 @@ import Icon from '../../components/Icon';
 import IndexFilterDropdown from '../../components/IndexFilterDropdown';
 import type { ItemIndexEntry } from '../../data/types';
 import { useDelayedFlag } from '../../data/useDelayedFlag';
+import { useItemTradeability } from '../../data/itemTradeability';
 
 const PAGE_SIZE = 50;
+const TRADEABILITY_TABS = ['Tradeable', 'Untradeable'] as const;
+type TradeabilityTab = typeof TRADEABILITY_TABS[number] | 'All';
 
 const ITEM_SUPERCLASS_TABS = ['Weapon', 'Armor', 'Accessory', 'General', 'Vehicle'] as const;
 type ItemSuperclass = (typeof ITEM_SUPERCLASS_TABS)[number] | 'All';
@@ -86,12 +89,17 @@ export default function ItemIndex({ build, rows, loading }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeClass = pickTab<typeof ITEM_SUPERCLASS_TABS[number]>(searchParams.get('class'), ITEM_SUPERCLASS_TABS);
   const activeType = searchParams.get('type') ?? '';
+  const activeTradeability = pickTab(searchParams.get('tradeability'), TRADEABILITY_TABS);
+  const tradeability = useItemTradeability(build, rows);
+  const filteringTradeability = activeTradeability !== 'All';
+  const tradeFilterError = filteringTradeability ? tradeability.error : null;
+  const indexLoading = loading || filteringTradeability && tradeability.loading;
   const activeRarity = pickTab<typeof RARITY_TABS[number]>(searchParams.get('rarity'), RARITY_TABS);
   const activeLevels = useMemo(() => parseCsvParam(searchParams.get('levels')), [searchParams]);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const [hideUnobtainable, setHideUnobtainable] = useState(true);
-  const showSkeleton = useDelayedFlag(loading);
+  const showSkeleton = useDelayedFlag(indexLoading);
   const nameNeedle = q.trim().toLowerCase();
   const hasNameFilter = nameNeedle.length > 0;
   const effectiveHideUnobtainable = hideUnobtainable && !hasNameFilter;
@@ -107,29 +115,30 @@ export default function ItemIndex({ build, rows, loading }: Props) {
   const matchName = hasNameFilter
     ? (r: ItemIndexEntry) => r.name.toLowerCase().includes(nameNeedle)
     : () => true;
+  const matchTradeability = (r: ItemIndexEntry) => activeTradeability === 'All' || tradeability.values.get(r.id) === (activeTradeability === 'Tradeable');
   const matchObtainable = (r: ItemIndexEntry) => !effectiveHideUnobtainable || r.obtainable;
 
   const classCounts = useMemo(() => {
     const acc: Record<ItemSuperclass, number> = { All: 0, Weapon: 0, Armor: 0, Accessory: 0, General: 0, Vehicle: 0 };
     for (const r of rows) {
-      if (!matchType(r) || !matchRarity(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r)) continue;
+      if (!matchType(r) || !matchRarity(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r) || !matchTradeability(r)) continue;
       acc.All++;
       const superclass = itemSuperclass(r);
       if (superclass !== 'All') acc[superclass]++;
     }
     return acc;
-  }, [rows, activeType, activeRarity, activeLevels, q, effectiveHideUnobtainable]);
+  }, [rows, activeType, activeRarity, activeLevels, q, effectiveHideUnobtainable, activeTradeability, tradeability.values]);
 
   const typeCounts = useMemo(() => {
     const acc = new Map<string, number>();
     for (const r of rows) {
-      if (!matchClass(r) || !matchRarity(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r)) continue;
+      if (!matchClass(r) || !matchRarity(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r) || !matchTradeability(r)) continue;
       const label = itemTypeFilterLabel(r);
       if (!label || label === 'Weapon') continue;
       acc.set(label, (acc.get(label) ?? 0) + 1);
     }
     return acc;
-  }, [rows, activeClass, activeRarity, activeLevels, q, effectiveHideUnobtainable]);
+  }, [rows, activeClass, activeRarity, activeLevels, q, effectiveHideUnobtainable, activeTradeability, tradeability.values]);
 
   const typeOptions = useMemo(() => {
     return [...typeCounts.keys()].sort((a, b) => {
@@ -143,27 +152,40 @@ export default function ItemIndex({ build, rows, loading }: Props) {
       All: 0, Common: 0, Uncommon: 0, Rare: 0, 'Ultra Rare': 0, 'Amazing!': 0,
     };
     for (const r of rows) {
-      if (!matchClass(r) || !matchType(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r)) continue;
+      if (!matchClass(r) || !matchType(r) || !matchLevel(r) || !matchName(r) || !matchObtainable(r) || !matchTradeability(r)) continue;
       acc.All++;
       if ((RARITY_TABS as readonly string[]).includes(r.rarity)) acc[r.rarity as RarityTab]++;
     }
     return acc;
-  }, [rows, activeClass, activeType, activeLevels, q, effectiveHideUnobtainable]);
+  }, [rows, activeClass, activeType, activeLevels, q, effectiveHideUnobtainable, activeTradeability, tradeability.values]);
 
   const levelCounts = useMemo(() => {
     const acc = new Map<number, number>();
     for (const level of levelOptions) acc.set(level, 0);
     for (const r of rows) {
-      if (!matchClass(r) || !matchType(r) || !matchRarity(r) || !matchName(r) || !matchObtainable(r)) continue;
+      if (!matchClass(r) || !matchType(r) || !matchRarity(r) || !matchName(r) || !matchObtainable(r) || !matchTradeability(r)) continue;
       const level = r.contentLevel ?? 0;
       if (level >= 0) acc.set(level, (acc.get(level) ?? 0) + 1);
     }
     return acc;
-  }, [rows, activeClass, activeType, activeRarity, q, effectiveHideUnobtainable, levelOptions]);
+  }, [rows, activeClass, activeType, activeRarity, q, effectiveHideUnobtainable, activeTradeability, tradeability.values, levelOptions]);
+
+  const tradeabilityCounts = useMemo(() => {
+    const counts = { All: 0, Tradeable: 0, Untradeable: 0, unknown: 0 };
+    for (const row of rows) {
+      if (!matchClass(row) || !matchType(row) || !matchRarity(row) || !matchLevel(row) || !matchName(row) || !matchObtainable(row)) continue;
+      counts.All++;
+      const value = tradeability.values.get(row.id);
+      if (value === true) counts.Tradeable++;
+      else if (value === false) counts.Untradeable++;
+      else counts.unknown++;
+    }
+    return counts;
+  }, [rows, activeClass, activeType, activeRarity, activeLevels, q, effectiveHideUnobtainable, tradeability.values]);
 
   const filtered = useMemo(() => {
     const pool = rows.filter((r) =>
-      matchClass(r) && matchType(r) && matchRarity(r) && matchLevel(r) && matchName(r) && matchObtainable(r),
+      matchClass(r) && matchType(r) && matchRarity(r) && matchLevel(r) && matchName(r) && matchObtainable(r) && matchTradeability(r),
     );
     return pool.sort((a, b) => {
       const classDelta = (SUPERCLASS_RANK.get(itemSuperclass(a)) ?? SUPERCLASS_RANK.size) - (SUPERCLASS_RANK.get(itemSuperclass(b)) ?? SUPERCLASS_RANK.size);
@@ -176,7 +198,7 @@ export default function ItemIndex({ build, rows, loading }: Props) {
       if (ra !== rb) return ra - rb;
       return a.name.localeCompare(b.name);
     });
-  }, [rows, activeClass, activeType, activeRarity, activeLevels, q, effectiveHideUnobtainable]);
+  }, [rows, activeClass, activeType, activeRarity, activeLevels, q, effectiveHideUnobtainable, activeTradeability, tradeability.values]);
 
   const { sortedRows, sortHeader, resetSortButton } = useIndexSort(filtered, {
     id: r => r.id, name: r => r.name, level: r => r.contentLevel ?? 0, rarity: r => rarityRank(r.rarity),
@@ -215,7 +237,7 @@ export default function ItemIndex({ build, rows, loading }: Props) {
 
   return (
     <>
-      <p className="muted">{filtered.length.toLocaleString()} of {rows.length.toLocaleString()}</p>
+      {!tradeFilterError && <p className="muted" role={filteringTradeability && tradeability.loading ? 'status' : undefined}>{filteringTradeability && tradeability.loading ? 'Loading tradeability…' : `${filtered.length.toLocaleString()} of ${rows.length.toLocaleString()}`}</p>}
 
       <nav className="type-tabs" aria-label="Filter by item superclass">
         {(['All', ...ITEM_SUPERCLASS_TABS] as ItemSuperclass[]).map((t) => (
@@ -266,6 +288,17 @@ export default function ItemIndex({ build, rows, loading }: Props) {
         ))}
       </nav>
 
+      <nav className="type-tabs" aria-label="Filter by tradeability">
+        {(['All', ...TRADEABILITY_TABS] as TradeabilityTab[]).map(value => <button key={value} type="button"
+          className={'type-tab' + (activeTradeability === value ? ' active' : '')} aria-pressed={activeTradeability === value}
+          onClick={() => setParam('tradeability', value === 'All' ? null : value.toLowerCase())}
+          disabled={value !== 'All' && tradeabilityCounts.unknown === 0 && tradeabilityCounts[value] === 0}>
+          {value} <span className="type-tab-count">({value === 'All' || tradeabilityCounts.unknown === 0
+            ? tradeabilityCounts[value].toLocaleString() : tradeability.error ? '—' : '…'})</span>
+        </button>)}
+      </nav>
+      {tradeability.error && <p role="alert">{tradeability.error} <button type="button" className="index-control-button" onClick={tradeability.retry}>Retry</button></p>}
+
       <div className="index-controls">
         {resetSortButton}
         <input
@@ -303,9 +336,9 @@ export default function ItemIndex({ build, rows, loading }: Props) {
         </label>
       </div>
 
-      {loading && showSkeleton && <EntityIndexSkeleton />}
-      {!loading && filtered.length === 0 && <p className="muted">No matches.</p>}
-      {!loading && filtered.length > 0 && (
+      {indexLoading && showSkeleton && <EntityIndexSkeleton />}
+      {!indexLoading && !tradeFilterError && filtered.length === 0 && <p className="muted">No matches.</p>}
+      {!indexLoading && !tradeFilterError && filtered.length > 0 && (
         <>
           <div className="table-scroll">
             <table className="location-table source-table entity-index-table">
