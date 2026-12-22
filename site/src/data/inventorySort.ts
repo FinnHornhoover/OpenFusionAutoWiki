@@ -1,6 +1,7 @@
 import { plannerAppearanceId, plannerStorageTargets, reorderPlannerItems, type PlannerContainer, type PlannerState } from './inventoryPlanner';
 import type { InventoryGroup, InventoryGroups } from './inventorySortGroups';
 import { orderTogether } from './inventoryTogetherness';
+import { chooseInventoryGroups, compareSortScores, inventoryTailGroup, searchInventoryLayouts, type InventoryLayout, type LayoutAttempt, type LayoutBranch } from './inventorySortSearch';
 
 export type SortBlock = 'armor' | 'weapons' | 'accessories' | 'vehicles' | 'other';
 export type SortOrientation = 'horizontal' | 'vertical';
@@ -38,7 +39,7 @@ export function restoreSortOptions(value: unknown): InventorySortOptions {
 
 type Member = { id: string; position: number };
 type Kind = 'armorTuple' | 'armorOther' | 'weapon' | 'other' | 'loose';
-type Unit = { members: Member[]; span: number; loose: boolean; kind: Kind; setId: number; phase: number; collections?: readonly number[]; model?: string };
+type Unit = { members: Member[]; span: number; loose: boolean; kind: Kind; setId: number; phase: number; collections?: readonly number[]; model?: string; order?: number };
 const rarityOrder = new Map(['Common', 'Uncommon', 'Rare', 'Ultra Rare', 'Amazing!'].map((name, index) => [name, index]));
 const typeOrder = [4, 5, 6, 10, 9, 7];
 const typeRank = (type: number) => typeOrder.includes(type) ? typeOrder.indexOf(type) : typeOrder.length + type;
@@ -146,19 +147,31 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         span, kind: loose ? 'loose' : kind, loose, setId: group.setId, collections: group.collections, model: group.items.join(','),
         phase: block === 'armor' || block === 'weapons' ? 0 : typeRank(type(present[0].id)) };
     };
-    const units: Unit[] = [];
-    // Resolve overlaps against actual ownership, preferring fuller models before smaller ones.
-    // Re-evaluate after each occurrence so duplicate leftovers cannot precede complete copies.
-    for (;;) {
-      let best: Unit | null = null;
-      for (const definition of prepared) {
-        const unit = unitFor(definition);
-        if (unit && (!best || compareUnits(unit, best, block) < 0)) best = unit;
+    const maxGroupSpan = Math.max(2, ...prepared.map((entry) => entry.ordered.length));
+    const groupingScore = (units: readonly Unit[]): number[] => {
+      const full = (span: number) => units.filter((unit) => unit.span === span && unit.members.length === span
+        && (block !== 'armor' || unit.kind === 'armorTuple')).length;
+      const familyModels = new Map<number, Set<string>>();
+      for (const unit of units) for (const id of unit.collections ?? []) {
+        const models = familyModels.get(id) ?? new Set<string>(); models.add(unit.model!); familyModels.set(id, models);
       }
-      if (!best) break;
-      units.push(best);
-      best.members.forEach(({ id }) => counts.set(id, counts.get(id)! - 1));
-    }
+      const families = [...familyModels.values()].reduce((sum, models) => sum + models.size * (models.size - 1) / 2, 0);
+      const missing = units.reduce((sum, unit) => sum + unit.span - unit.members.length, 0);
+      const coverage = units.reduce((sum, unit) => sum + unit.members.length, 0);
+      const structure = block === 'armor' ? [-full(3), -full(2)] : block === 'weapons' ? [-full(6), -full(5)]
+        : Array.from({ length: maxGroupSpan - 1 }, (_, index) => -units.filter((unit) => unit.span === maxGroupSpan - index).length);
+      return [...structure, missing, -coverage, -families];
+    };
+    const comparePlans = (a: readonly Unit[], b: readonly Unit[]) => {
+      const score = compareSortScores(groupingScore(a), groupingScore(b)); if (score) return score;
+      const first = [...a].sort((a, b) => compareUnits(a, b, block)), second = [...b].sort((a, b) => compareUnits(a, b, block));
+      for (let index = 0; index < Math.min(first.length, second.length); index++) {
+        const difference = compareUnits(first[index], second[index], block); if (difference) return difference;
+      }
+      return first.length - second.length;
+    };
+    const units = chooseInventoryGroups({ models: prepared, counts, modelItems: (entry) => entry.group.items, makeUnit: unitFor,
+      unitItems: (unit) => unit.members.map((member) => member.id), compareUnits: (a, b) => compareUnits(a, b, block), comparePlans });
     for (const [id, count] of counts) for (let i = 0; i < count; i++) units.push({
       members: [{ id, position: 0 }], span: 1, kind: 'loose', loose: true, setId: Infinity,
       phase: block === 'armor' || block === 'weapons' ? 0 : typeRank(type(id)),
@@ -176,7 +189,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     }
     return ordered;
   };
-  const blocks = options.blocks.map((block) => ({ ...block, units: makeUnits(block.id) }));
+  const blocks = options.blocks.map((block) => ({ ...block, units: makeUnits(block.id).map((unit, order) => ({ ...unit, order })) }));
   let capacity = 0;
   const ranges = targets.map((container) => {
     const start = capacity; capacity += container.size;
@@ -251,7 +264,45 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
     return reorderPlannerItems(state, slots, targets.map((container) => container.id));
   };
 
-  const arrange = (allowBackfill: boolean): PlannerState | null => {
+  type Placement = { block: SortBlock; unit: Unit; cells: number[] };
+  const layout = (values: (string | null)[], placements: Placement[], missing: ReadonlySet<number>, tier: number, shapePenalty: number): InventoryLayout => {
+    const buckets = new Map<string, Placement[]>();
+    for (const placed of placements) {
+      if (placed.unit.loose) continue;
+      const { block, unit } = placed;
+      const span = block !== 'armor' && !(block === 'weapons' && priority(unit, block) === 2) ? unit.span : 0;
+      const key = `${block}:${unit.phase}:${priority(unit, block)}:${span}`, bucket = buckets.get(key) ?? [];
+      bucket.push(placed); buckets.set(key, bucket);
+    }
+    let familyBreaks = 0, orderPenalty = 0;
+    for (const bucket of buckets.values()) {
+      const families = new Map<number, { models: Set<string>; runs: number; last: number }>();
+      bucket.forEach(({ unit, cells }, index) => {
+        for (const id of unit.collections ?? []) {
+          const family = families.get(id) ?? { models: new Set<string>(), runs: 0, last: -2 };
+          if (family.last !== index - 1) family.runs++;
+          family.models.add(unit.model!); family.last = index; families.set(id, family);
+        }
+        for (let previous = 0; previous < index; previous++) {
+          if (bucket[previous].unit.order! > unit.order!) orderPenalty++;
+          const other = bucket[previous].cells, stride = cells[1] - cells[0];
+          if (stride > 0 && other.length === cells.length && other.every((cell, i) => !i || cell - other[i - 1] === stride)
+            && cells.every((cell, i) => !i || cell - cells[i - 1] === stride) && other[0] > cells[0]) orderPenalty++;
+        }
+      });
+      families.forEach((family) => { if (family.models.size > 1) familyBreaks += family.runs - 1; });
+    }
+    let last = values.length;
+    while (last && values[last - 1] === null) last--;
+    const brokenSpaces = [...missing].filter((index) => values[index] !== null).length;
+    const gaps = values.slice(0, last).filter((id, index) => id === null && !missing.has(index)).length;
+    return { values, score: [tier, brokenSpaces, shapePenalty, familyBreaks, orderPenalty, last, gaps] };
+  };
+
+  const arrange = (allowBackfill: boolean, choices: readonly number[] = [], explore = false): LayoutAttempt => {
+    const branches: LayoutBranch[] = [], path: number[] = [], placements: Placement[] = [], missing = new Set<number>();
+    let shapePenalty = 0;
+    const fail = (): LayoutAttempt => ({ layout: null, branches });
     const values = Array<string | null>(capacity).fill(null), reserved = new Set<number>();
     let frontier = 0;
     for (const block of blocks) {
@@ -277,7 +328,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         }
       };
       while (units.length) {
-        if (containerIndex < 0 || containerIndex >= ranges.length) return null;
+        if (containerIndex < 0 || containerIndex >= ranges.length) return fail();
         if (units[0].phase !== phase) {
           if (allowBackfill) backfill(frontier);
           if (!units.length) break;
@@ -303,6 +354,9 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         }
         const weaponBandRows = looseWeaponRows.get(range.start) ?? placedWeaponRows.get(range.start) ?? 5;
         let cells = preferred(values, reserved, range, unit, block.orientation, floor, capacity, weaponBandRows);
+        const blocked = !cells;
+        const fits: { selected: number; unit: Unit; cells: number[]; penalty: number }[] = [];
+        if (cells) fits.push({ selected, unit, cells, penalty: 0 });
         // Fit remaining smaller groups into earlier holes before opening another row/bank.
         // Vertical five-tuples can reclaim the holes left alongside six-tuples.
         const tried = new Set([`${unit.kind}:${unit.span}`]);
@@ -314,10 +368,61 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           tried.add(shape);
           if (cells && block.id === 'armor' && priority(next, block.id) > priority(unit, block.id)) continue;
           const fit = preferred(values, reserved, range, next, block.orientation, floor, capacity, weaponBandRows);
+          if (fit) fits.push({ selected: i, unit: next, cells: fit, penalty: 0 });
           if (fit && (!cells || Math.floor((Math.max(...fit) - range.start) / range.columns)
             < Math.floor((Math.min(...cells) - range.start) / range.columns))) { selected = i; unit = next; cells = fit; }
         }
+        if (cells && explore && !unit.loose) {
+          if (blocked && unit.kind === 'other') {
+            let free = 0;
+            for (let index = Math.max(floor, range.start); index < range.end; index++) if (values[index] === null && !reserved.has(index)) free++;
+            const index = inventoryTailGroup(units.flatMap((entry, index) => entry.phase === phase && entry.kind === 'other' ? [{ index, span: entry.span }] : []), free);
+            if (index !== null) {
+              const packed = preferred(values, reserved, range, units[index], block.orientation, floor);
+              if (packed) { selected = index; unit = units[index]; cells = packed; }
+            }
+          }
+          const moves = [{ selected, unit, cells, penalty: 0 }];
+          const offer = (next: typeof moves[number]) => {
+            if (!moves.some((move) => move.selected === next.selected && move.cells.join(',') === next.cells.join(','))) moves.push(next);
+          };
+          fits.forEach((fit) => {
+            if (!blocked && compareStructure(fit.unit, unit, block.id) > 0
+              && Math.floor((Math.max(...fit.cells) - range.start) / range.columns) >= Math.floor((Math.min(...cells!) - range.start) / range.columns)) return;
+            offer(fit);
+          });
+          if (unit.kind !== 'other') {
+            const orientations: SortOrientation[] = [block.orientation];
+            if (block.orientation === 'horizontal' && (unit.kind === 'weapon' || unit.kind === 'armorTuple' && range.columns === 5)) orientations.push('vertical');
+            for (const orientation of orientations) {
+              const first = candidate(values, reserved, range, unit.span, orientation, floor);
+              if (first) {
+                const penalty = first.join(',') !== cells.join(',') ? 1 : 0;
+                offer({ selected, unit, cells: first, penalty });
+                const second = candidate(values, reserved, range, unit.span, orientation, Math.min(...first) + 1);
+                if (second) offer({ selected, unit, cells: second, penalty: 1 });
+              }
+            }
+            if (unit.kind === 'armorOther' || unit.kind === 'weapon' && unit.span > range.columns) {
+              const compact = adjacent(values, reserved, range, unit.span, block.orientation, floor + 1, capacity);
+              if (compact) offer({ selected, unit, cells: compact, penalty: 1 });
+            }
+          }
+          moves.length = Math.min(moves.length, 8);
+          if (moves.length > 1) {
+            const decision = choices[path.length] ?? 0;
+            if (decision >= moves.length) return fail();
+            const priority = blocked ? 0 : range.end - frontier < range.columns * 6 ? 1 : 2;
+            moves.forEach((move, index) => { if (index !== decision) branches.push({ choices: [...path, index], priority,
+              minimumScore: [allowBackfill ? 1 : 0, 0, shapePenalty + move.penalty] }); });
+            path.push(decision);
+            const move = moves[decision]; selected = move.selected; unit = move.unit; cells = move.cells; shapePenalty += move.penalty;
+          }
+        }
         if (cells) {
+          placements.push({ block: block.id, unit, cells });
+          const present = new Set(unit.members.map((member) => member.position));
+          cells.forEach((index, position) => { if (!present.has(position)) missing.add(index); });
           cells.forEach((index) => reserved.add(index));
           unit.members.forEach(({ id, position }) => put(cells![position], id, unit.loose));
           if (!unit.loose) {
@@ -330,7 +435,7 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           if (allowBackfill) backfill(range.end);
           if (!units.length) break;
           containerIndex++;
-          if (containerIndex >= ranges.length) return null;
+          if (containerIndex >= ranges.length) return fail();
           floor = Math.max(floor, ranges[containerIndex].start);
           frontier = Math.max(frontier, ranges[containerIndex].start);
         }
@@ -348,14 +453,18 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
         frontier = Math.max(protectedEnd, blockStart, ...[...loosePositions.keys()].map((index) => index + 1));
       }
     }
-    return result(values);
+    return { layout: layout(values, placements, missing, allowBackfill ? 1 : 0, shapePenalty), branches };
   };
 
-  // Preserve blank model cells and group shapes while sufficient capacity exists.
-  const spacious = arrange(false);
-  if (spacious) return spacious;
-  const backfilled = arrange(true);
-  if (backfilled) return backfilled;
+  // A failed greedy pass is not proof that preserving group shapes is impossible.
+  const spacious = arrange(false).layout;
+  const backfilled = spacious ?? arrange(true).layout;
+  const improve = (baseline: InventoryLayout) => {
+    let best = searchInventoryLayouts(baseline, (choices) => arrange(false, choices, true));
+    if (best.score[0] !== 0) best = searchInventoryLayouts(best, (choices) => arrange(true, choices, true), 12);
+    return result(best.values);
+  };
+  if (backfilled) return improve(backfilled);
 
   // At capacity, present items take precedence over reserved holes. Keep block/type order;
   // try compacted group shapes before resorting to a dense sequence for the entire block.
@@ -389,5 +498,5 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
       start = end;
     }
   }
-  return result(values);
+  return improve({ values, score: [2, 0, 0, 0, 0, capacity, 0] });
 }

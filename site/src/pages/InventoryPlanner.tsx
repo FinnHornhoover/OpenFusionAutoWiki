@@ -14,7 +14,8 @@ import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
 import { addStagingItems, clearPlannerAreas, editPlannerItem, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
-import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
+import { restoreSortOptions, type InventorySortOptions } from '../data/inventorySort';
+import { sortInventoryInWorker } from '../data/inventorySortClient';
 import type { InventoryGroups } from '../data/inventorySortGroups';
 import { describePlannerDrops, plannerDropChoices, type PlannerDropChoice, type PlannerDropSource } from '../data/inventoryPlannerSearch';
 import { scrollSelectionEdges, selectionScrollBounds } from '../data/inventorySelectionScroll';
@@ -77,6 +78,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     return { past: [], present, future: [] };
   });
   const plan = history.present;
+  const latestPlan = useRef(plan);
+  useLayoutEffect(() => { latestPlan.current = plan; }, [plan]);
   const [transferRequest, setTransferRequest] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
   const [editRequest, setEditRequest] = useState<{ choice: EditablePlannerItem; opener: HTMLElement } | null>(null);
   const transferGeneration = useRef(0);
@@ -97,6 +100,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     catch { return restoreSortOptions(null); }
   });
   const sortGeneration = useRef(0);
+  const sortController = useRef<AbortController | null>(null);
   const [selection, setSelection] = useState<PlannerSelection | null>(null);
   const [dragging, setDragging] = useState<PlannerSelection | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -163,7 +167,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   useEffect(() => {
     alive.current = true;
     document.addEventListener('dragend', finishDrag);
-    return () => { alive.current = false; document.removeEventListener('dragend', finishDrag); dragPreview.current?.remove(); };
+    return () => { alive.current = false; sortController.current?.abort(); document.removeEventListener('dragend', finishDrag); dragPreview.current?.remove(); };
   }, []);
 
   useEffect(() => {
@@ -381,7 +385,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   function cancelSort() {
-    sortGeneration.current++; setSortRequest(null);
+    sortGeneration.current++; sortController.current?.abort(); sortController.current = null; setSortRequest(null);
   }
 
   async function sortStorage(options: InventorySortOptions, scope: 'container' | 'all') {
@@ -396,11 +400,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const groups = await sortGroups.current;
     if (!alive.current || generation !== sortGeneration.current) return;
     const area = scope === 'all' ? 'all' : sortRequest.area;
-    setHistory((previous) => {
-      const next = sortInventoryPlan(previous.present, containers, itemMap, groups, options, area);
-      return samePlannerState(previous.present, next, itemMap) ? previous
-        : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
-    });
+    const snapshot = latestPlan.current, controller = new AbortController();
+    sortController.current?.abort(); sortController.current = controller;
+    const next = await sortInventoryInWorker({ state: snapshot, containers, groups, options, area,
+      items: items.map(({ id, name, typeId, requiredLevel, rarity, weaponType, displayType }) => ({ id, name, typeId, requiredLevel, rarity, weaponType, displayType })),
+    }, controller.signal);
+    if (!alive.current || generation !== sortGeneration.current) return;
+    if (latestPlan.current !== snapshot) throw new Error('Inventory changed while sorting. Try again.');
+    setHistory((previous) => previous.present !== snapshot || samePlannerState(previous.present, next, itemMap) ? previous
+      : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] });
     setSortOptions(restoreSortOptions(options));
     setSelection(null); setMessage(''); cancelSort();
   }

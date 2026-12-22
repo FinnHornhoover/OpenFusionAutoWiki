@@ -47,7 +47,7 @@ export default function InventorySortDialog({ name, opener, initialOptions, onSo
     if (busy) return;
     setBusy(true); setError('');
     try { await onSort(options, scope); }
-    catch { if (alive.current) setError('Could not load sorting groups. Try again.'); }
+    catch (error) { if (alive.current) setError(error instanceof Error ? error.message : 'Could not sort these items. Try again.'); }
     finally { if (alive.current) setBusy(false); }
   };
   return createPortal(<dialog ref={dialog} className="planner-sort-dialog" aria-labelledby={titleId}
