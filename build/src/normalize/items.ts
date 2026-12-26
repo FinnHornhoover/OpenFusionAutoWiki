@@ -453,7 +453,7 @@ function normalizeItem(
   };
 }
 
-function indexEntry(item: Item): ItemIndexEntry {
+function indexEntry(item: Item, vendorItems: ReadonlyMap<number, ReadonlySet<string>>, codeItems: ReadonlyMap<string, ReadonlySet<string>>): ItemIndexEntry {
   return {
     id: item.id,
     typeId: item.typeId,
@@ -471,7 +471,10 @@ function indexEntry(item: Item): ItemIndexEntry {
     buyPrice: item.buyPrice,
     obtainable: item.obtainable,
     tradeable: item.tradeable,
-    sourceKinds: [...new Set(item.sources.map(source => source.kind))],
+    sourceKinds: [...new Set(item.sources.filter(source =>
+      (source.kind !== 'vendor' || vendorItems.get(Number(source.npc.id))?.has(item.id))
+      && (source.kind !== 'code' || codeItems.get(String(source.ref.id))?.has(item.id)),
+    ).map(source => source.kind))],
   };
 }
 
@@ -493,6 +496,27 @@ export async function normalizeItems(
   if (!itemEntry) return { count: 0, chunks: 0, sourceCount: 0, mobItems };
 
   const rawItems = JSON.parse(itemEntry.getData().toString('utf8')) as Record<string, RawItem>;
+  // Vendor/code source entries also propagate through crates; use the actual reward lists for filters.
+  type DirectItem = { TypeID?: number; ItemID?: number };
+  const vendorItems = new Map<number, Set<string>>(), codeItems = new Map<string, Set<string>>();
+  const npcEntry = zip.getEntry('info/npc_type_info.json');
+  if (npcEntry) {
+    const npcs = JSON.parse(npcEntry.getData().toString('utf8')) as Record<string, { ID: number; VendorItems?: Array<{ ItemInfo?: DirectItem }> }>;
+    for (const npc of Object.values(npcs)) {
+      vendorItems.set(npc.ID, new Set((npc.VendorItems ?? []).flatMap(({ ItemInfo: item }) =>
+        typeof item?.ItemID === 'number' ? [`${item.TypeID ?? 0}-${item.ItemID}`] : [],
+      )));
+    }
+  }
+  const codeEntry = zip.getEntry('info/code_item_info.json');
+  if (codeEntry) {
+    const codes = JSON.parse(codeEntry.getData().toString('utf8')) as Record<string, { Code?: string; Items?: Record<string, DirectItem> }>;
+    for (const [key, code] of Object.entries(codes)) {
+      codeItems.set(encodeURIComponent((code.Code ?? key).trim()), new Set(Object.values(code.Items ?? {}).flatMap(item =>
+        typeof item.ItemID === 'number' ? [`${item.TypeID ?? 0}-${item.ItemID}`] : [],
+      )));
+    }
+  }
   const eggRespawns = new Map<number, number>();
   const eggTypeEntry = zip.getEntry('info/egg_type_info.json');
   if (eggTypeEntry) {
@@ -579,7 +603,7 @@ export async function normalizeItems(
     url: i.id,
     chunk: chunkOf(itemChunkKey(i.typeId, i.itemId)),
   }));
-  await writeIndex(slug, 'items', items.map(indexEntry));
+  await writeIndex(slug, 'items', items.map(item => indexEntry(item, vendorItems, codeItems)));
 
   // Suppress unused-helper warning when missionRef gets imported but unused; keep for forward-compat.
   void (null as unknown as Ref);
