@@ -380,6 +380,22 @@ export function sortInventoryPlan(state: PlannerState, containers: readonly Plan
           cells = preferred(values, empty, range, unit, block.orientation, start, end, weaponBandRows);
           if (cells) break;
         }
+        if (!cells && block.id === 'armor' && block.orientation === 'vertical') {
+          // A difficult remainder must not flatten vertical triples/pairs that already fit.
+          // Relax only this unit's shape, then keep trying vertical placement for later units.
+          for (const range of ranges) {
+            if (range.end <= start || range.start >= end) continue;
+            cells = candidate(values, empty, range, unit.span, 'horizontal', start, end)
+              ?? adjacent(values, empty, range, unit.span, 'vertical', start, end);
+            if (cells) break;
+          }
+          if (!cells) {
+            cells = [];
+            for (let index = start; index < end && cells.length < unit.span; index++) {
+              if (values[index] === null) cells.push(index);
+            }
+          }
+        }
         if (cells) unit.members.forEach(({ id }, index) => { values[cells![index]] = id; });
         else {
           units.flatMap((entry) => entry.members).forEach((member, index) => { values[start + index] = member.id; });
