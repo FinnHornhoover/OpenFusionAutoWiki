@@ -355,6 +355,7 @@ export interface ItemIndexEntry {
   buyPrice?: number;
   obtainable: boolean;
   tradeable?: boolean;
+  sourceKinds?: ItemSource['kind'][];
 }
 
 export interface MobLocation {

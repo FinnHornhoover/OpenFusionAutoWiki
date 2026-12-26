@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import ItemSearch from '../components/ItemSearch';
 import InventoryAddDialog, { type PlannerAddRequest } from '../components/InventoryAddDialog';
@@ -68,6 +68,9 @@ function ClearSectionDialog({ name, opener, onCancel, onConfirm }: { name: strin
 }
 
 function Planner({ build, items, sets, setsError }: { build: string; items: ItemIndexEntry[]; sets: ItemSetIndexEntry[]; setsError: boolean }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const consumedStagingRequest = useRef<string | null>(null);
   const drops = useIndex<PlannerDropSource>(build, 'inventory-planner-drops');
   const containers = useMemo(() => plannerContainers(build), [build]);
   const storageKey = `inventory-planner:v1:${build}`;
@@ -121,6 +124,19 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const sortGroups = useRef<Promise<InventoryGroups> | null>(null);
   const alive = useRef(true);
   const itemMap = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  useEffect(() => {
+    const requested = location.state?.stagingItemIds;
+    if (!Array.isArray(requested) || consumedStagingRequest.current === location.key) return;
+    consumedStagingRequest.current = location.key;
+    const ids = requested.filter((id): id is string => typeof id === 'string' && itemMap.has(id));
+    if (ids.length) {
+      setHistory(previous => ({ past: [...previous.past.slice(-49), previous.present], present: addStagingItems(previous.present, ids, itemMap), future: [] }));
+      setSelection(null); setMessage('');
+    }
+    // Consume the handoff so refresh and browser history never add the same batch again.
+    const { stagingItemIds: _stagingItemIds, ...state } = location.state;
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state });
+  }, [itemMap, location, navigate]);
   const itemLocations = useMemo(() => {
     const locations = new Map<string, PlannerContainer[]>();
     for (const container of containers) {

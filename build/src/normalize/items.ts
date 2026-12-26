@@ -471,6 +471,7 @@ function indexEntry(item: Item): ItemIndexEntry {
     buyPrice: item.buyPrice,
     obtainable: item.obtainable,
     tradeable: item.tradeable,
+    sourceKinds: [...new Set(item.sources.map(source => source.kind))],
   };
 }
 

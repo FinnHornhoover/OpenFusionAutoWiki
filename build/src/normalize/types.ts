@@ -427,6 +427,7 @@ export interface ItemIndexEntry {
   buyPrice?: number;
   obtainable: boolean;
   tradeable?: boolean;
+  sourceKinds?: ItemSource['kind'][];
 }
 
 // ---- Monsters ---------------------------------------------------------------
