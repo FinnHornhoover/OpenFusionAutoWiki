@@ -9,12 +9,13 @@ import InventoryMoveDialog from '../components/InventoryMoveDialog';
 import InventoryItemDialog, { type EditablePlannerItem } from '../components/InventoryItemDialog';
 import InventoryTransferDialog from '../components/InventoryTransferDialog';
 import InventoryCharacters from '../components/InventoryCharacters';
-import { addPlannerCharacter, characterPlanCsv, deletePlannerCharacter, ignKey, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, renamePlannerCharacter, restorePlannerCharacters, retainAddedCharacters, retainCharacterRename, selectPlannerCharacter } from '../data/inventoryCharacters';
+import { addPlannerCharacter, characterPlanCsv, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, renamePlannerCharacter, restorePlannerCharacters, selectPlannerCharacter } from '../data/inventoryCharacters';
+import { deleteCharacterFromHistory, plannerContents, recordPlannerChange, redoPlannerChange, samePlannerContents, undoPlannerChange, type PlannerHistory } from '../data/inventoryHistory';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
-import { addStagingItems, clearPlannerAreas, editPlannerItem, moveStagingItems, placeSelection, placeStagingSelection, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { addStagingItems, clearPlannerAreas, editPlannerItem, moveStagingItems, placeSelection, placeStagingSelection, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
 import { useItemTradeability } from '../data/itemTradeability';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
@@ -77,12 +78,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const containers = useMemo(() => plannerContainers(build), [build]);
   const storageKey = `inventory-planner:v2:${build}`;
   const [storageError, setStorageError] = useState(false);
-  const [history, updateHistory] = useState<{ past: PlannerState[]; present: PlannerState; future: PlannerState[] }>(() => {
+  const [history, setHistory] = useState<PlannerHistory>(() => {
     let saved: unknown = null;
     try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(`inventory-planner:v1:${build}`) ?? 'null'); } catch { /* Start a usable empty plan if storage is unavailable. */ }
     const present = restorePlannerCharacters(saved, containers, new Map(items.map(item => [item.id, item])), build);
     return { past: [], present, future: [] };
   });
+  // A development hot reload can retain snapshots from the old workspace-history format.
+  if ([...history.past, ...history.future].some(snapshot => 'slots' in snapshot)) {
+    setHistory({ past: [], present: history.present, future: [] });
+  }
   const plan = history.present;
   const characters = useMemo(() => plannerCharacters(plan), [plan]);
   const [transferRequest, setTransferRequest] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
@@ -134,7 +139,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     consumedStagingRequest.current = location.key;
     const ids = requested.filter((id): id is string => typeof id === 'string' && itemMap.has(id));
     if (ids.length) {
-      setHistory(previous => ({ past: [...previous.past.slice(-49), previous.present], present: addStagingItems(previous.present, ids, itemMap), future: [] }));
+      setHistory(previous => recordPlannerChange(previous, addStagingItems(previous.present, ids, itemMap), itemMap));
       setSelection(null); setMessage('');
     }
     // Consume the handoff so refresh and browser history never add the same batch again.
@@ -151,8 +156,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     }
     return locations;
   }, [containers, plan.slots, plan.slotMetadata]);
-  const canUndo = history.past.some((state) => !samePlannerState(state, plan, itemMap));
-  const canRedo = history.future.some((state) => !samePlannerState(state, plan, itemMap));
+  const canUndo = history.past.some(state => !samePlannerContents(state, plannerContents(plan), itemMap));
+  const canRedo = history.future.some(state => !samePlannerContents(state, plannerContents(plan), itemMap));
   const plannedItems = useMemo(() => {
     const ids = new Set(plan.staging);
     for (const [area, slots] of Object.entries(plan.slots)) slots.forEach((id, index) => {
@@ -339,71 +344,38 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     };
   }, []);
 
-  function setHistory(update: (previous: typeof history) => typeof history, retainAdditions = true) {
-    updateHistory(previous => {
-      const next = update(previous);
-      if (next === previous || !retainAdditions) return next;
-      const known = new Set([previous.present, ...previous.past, ...previous.future].flatMap(state => plannerCharacters(state).map(character => character.id)));
-      const added = plannerCharacters(next.present).filter(character => !known.has(character.id));
-      if (!added.length) return next;
-      const retain = (state: PlannerState) => retainAddedCharacters(state, added, containers, next.present.nextCharacterNumber ?? 1);
-      return { ...next, past: next.past.map(retain), future: next.future.map(retain) };
-    });
-  }
-
-  function commit(next: PlannerState, retainAdditions = true) {
-    setHistory((previous) => samePlannerState(previous.present, next, itemMap) ? previous
-      : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] }, retainAdditions);
-    setSelection(null);
-    setMessage('');
+  function commit(next: PlannerState) {
+    setHistory(previous => recordPlannerChange(previous, next, itemMap));
+    setSelection(null); setMessage('');
   }
 
   function renameCharacter(id: string, name: string) {
-    const validated = plannerCharacters(renamePlannerCharacter(plan, id, name)).find(character => character.id === id)!.name;
-    if (characters.find(character => character.id === id)!.name === validated) return;
-    if ([...history.past, ...history.future].some(state => {
-      const snapshot = plannerCharacters(state);
-      return snapshot.some(character => character.id === id) && snapshot.some(character => character.id !== id && ignKey(character.name) === ignKey(validated));
-    })) {
-      throw new Error('This IGN belongs to a character in Undo/Redo history.');
-    }
-    setHistory(previous => {
-      const rename = (state: PlannerState) => retainCharacterRename(state, id, validated);
-      return { past: previous.past.map(rename), present: rename(previous.present), future: previous.future.map(rename) };
-    });
+    const renamed = renamePlannerCharacter(plan, id, name);
+    setHistory(previous => ({ ...previous, present: renamePlannerCharacter(previous.present, id, plannerCharacters(renamed).find(character => character.id === id)!.name) }));
     setSelection(null); setMessage('');
   }
 
   function undo() {
-    setHistory((h) => {
-      let index = h.past.length - 1;
-      while (index >= 0 && samePlannerState(h.past[index], h.present, itemMap)) index--;
-      return index >= 0 ? { past: h.past.slice(0, index), present: h.past[index], future: [h.present, ...h.future] } : h;
-    });
+    setHistory(previous => undoPlannerChange(previous, itemMap));
     setSelection(null); setMessage('');
   }
 
   function redo() {
-    setHistory((h) => {
-      let index = 0;
-      while (index < h.future.length && samePlannerState(h.future[index], h.present, itemMap)) index++;
-      return index < h.future.length ? { past: [...h.past, h.present], present: h.future[index], future: h.future.slice(index + 1) } : h;
-    });
+    setHistory(previous => redoPlannerChange(previous, itemMap));
     setSelection(null); setMessage('');
   }
 
   function add(ids: string[]) {
     if (!ids.length) { setMessage(''); return; }
     // Resolve against the latest state when a full set finishes loading.
-    setHistory((h) => ({ past: [...h.past.slice(-49), h.present], present: addStagingItems(h.present, ids, itemMap), future: [] }));
+    setHistory(previous => recordPlannerChange(previous, addStagingItems(previous.present, ids, itemMap), itemMap));
     setSelection(null); setMessage('');
   }
 
   function moveStaging(destination: string) {
     setHistory((previous) => {
       const next = moveStagingItems(previous.present, containers, destination, itemMap, selection?.area === 'staging' ? selection.indices : undefined, build);
-      return next === previous.present ? previous
-        : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+      return recordPlannerChange(previous, next, itemMap);
     });
     setMoveDestination(destination); setMoveRequest(null);
     setSelection(null); setMessage('');
@@ -456,8 +428,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const area = scope === 'all' ? 'all' : sortRequest.area;
     setHistory((previous) => {
       const next = sortInventoryPlan(previous.present, containers, itemMap, groups, options, area);
-      return samePlannerState(previous.present, next, itemMap) ? previous
-        : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+      return recordPlannerChange(previous, next, itemMap);
     });
     setSortOptions(restoreSortOptions(options));
     setSelection(null); setMessage(''); cancelSort();
@@ -954,8 +925,8 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         onRename={renameCharacter}
         onDelete={id => {
           cancelSort(); finishDrag(); cancelMarquee();
-          // The automatic empty replacement belongs to deletion's Undo/Redo, unlike an explicit Add.
-          commit(deletePlannerCharacter(plan, id), characters.length > 1);
+          setSelection(null); setEditRequest(null); setMessage('');
+          setHistory(previous => deleteCharacterFromHistory(previous, id, itemMap));
         }} />
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
@@ -1082,8 +1053,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         setHistory((previous) => {
           if (previous.present.slots[choice.area][choice.index] !== choice.id) return previous;
           const next = editPlannerItem(previous.present, choice.area, choice.index, metadata, itemId);
-          return samePlannerState(previous.present, next, itemMap) ? previous
-            : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+          return recordPlannerChange(previous, next, itemMap);
         });
         setEditRequest(null); setMessage('');
       }} />}
@@ -1092,8 +1062,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         finishDrag();
         setHistory(previous => {
           const next = importPlannerCharacters(previous.present, imported, containers);
-          return samePlannerState(previous.present, next, itemMap) ? previous
-            : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
+          return recordPlannerChange(previous, next, itemMap);
         });
         setSelection(null); setMessage('');
       }} />}

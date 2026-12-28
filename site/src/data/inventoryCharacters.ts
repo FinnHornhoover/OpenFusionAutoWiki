@@ -50,32 +50,10 @@ export function addPlannerCharacter(state: PlannerState, containers: PlannerCont
   return { ...withCharacters(state, [...plannerCharacters(state), character], character.id), nextCharacterNumber: number + 1 };
 }
 
-/** Keep new character identities in older history states; their item contents remain undoable. */
-export function retainAddedCharacters(state: PlannerState, added: readonly PlannerCharacter[], containers: PlannerContainer[], nextCharacterNumber: number): PlannerState {
-  const characters = plannerCharacters(state), ids = new Set(characters.map(character => character.id));
-  for (const character of added) {
-    if (ids.has(character.id)) continue;
-    // An older rename may use this IGN already. Keep every character without creating duplicate names.
-    const name = characters.some(entry => ignKey(entry.name) === ignKey(character.name))
-      ? `Character ${nextNumber({ ...state, characters })}` : character.name;
-    characters.push({ id: character.id, name, slots: emptyPlan(containers).slots });
-    ids.add(character.id);
-  }
-  return { ...withCharacters(state, characters, state.activeCharacterId ?? characters[0].id),
-    nextCharacterNumber: Math.max(state.nextCharacterNumber ?? 1, nextCharacterNumber) };
-}
-
 export function renamePlannerCharacter(state: PlannerState, id: string, input: string): PlannerState {
   const name = normalizeIgn(input), characters = plannerCharacters(state);
   if (!name) throw new Error('IGN cannot be empty.');
   if (characters.some(character => character.id !== id && ignKey(character.name) === ignKey(name))) throw new Error('Another character already uses this IGN.');
-  return withCharacters(state, characters.map(character => character.id === id ? { ...character, name } : character), state.activeCharacterId ?? characters[0].id);
-}
-
-/** Apply a validated rename to history without restoring characters deleted in that snapshot. */
-export function retainCharacterRename(state: PlannerState, id: string, name: string): PlannerState {
-  const characters = plannerCharacters(state);
-  if (!characters.some(character => character.id === id)) return state;
   return withCharacters(state, characters.map(character => character.id === id ? { ...character, name } : character), state.activeCharacterId ?? characters[0].id);
 }
 
