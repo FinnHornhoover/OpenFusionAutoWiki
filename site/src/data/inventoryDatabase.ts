@@ -1,9 +1,12 @@
 import type { BindParams, Database, SqlValue } from 'sql.js';
 import { emptyPlan, plannerContainers, plannerItemMetadata, plannerWornSlots, type PlannerState } from './inventoryPlanner';
+import { ignKey, type ImportedPlannerCharacter } from './inventoryCharacters';
 import { itemInteger, resolveTimeLimit, restoreItemMetadata } from './inventoryItemMetadata';
 
 export interface DatabasePlayer { id: number; name: string; level: number; lockedBanks: string[] }
 export interface InventoryDatabaseInfo { protocol: number; protocolLabel: string; playerCount: number; exactBuildKnown: boolean }
+export interface DatabaseCharacterMatch { name: string; players: DatabasePlayer[] }
+export interface DatabaseExportCharacter { player: number; name: string; plan: PlannerState }
 export interface DatabaseItem { id: string; buyPrice?: number }
 interface Area { id: string; start: number; size: number; unlock: number }
 const coloredBanks = [{ id: 'ruby', bank: 1, unlock: 1 }, { id: 'emerald', bank: 2, unlock: 2 },
@@ -133,29 +136,56 @@ export class InventoryDatabase {
     return plan;
   }
 
+  matchPlayers(names: string[]): DatabaseCharacterMatch[] {
+    const players = this.rows(`SELECT ${this.playerColumns()} FROM Players ORDER BY PlayerID`).map(row => this.player(row));
+    const byName = new Map<string, DatabasePlayer[]>();
+    players.forEach(player => byName.set(ignKey(player.name), [...(byName.get(ignKey(player.name)) ?? []), player]));
+    return names.map(name => ({ name, players: byName.get(ignKey(name)) ?? [] }));
+  }
+
+  importPlayers(ids: number[]): ImportedPlannerCharacter[] {
+    if (!ids.length || new Set(ids).size !== ids.length) throw new Error('Choose one or more different players.');
+    const players = ids.map(id => this.getPlayer(id));
+    if (new Set(players.map(player => ignKey(player.name))).size !== players.length) throw new Error('Selected players share an IGN. Import one player for each IGN.');
+    return players.map(player => ({ name: player.name, plan: this.importPlayer(player.id) }));
+  }
+
   exportPlayer(id: number, plan: PlannerState, unlockBanks = false, exportedAt = Math.floor(Date.now() / 1000)): Uint8Array {
-    this.getPlayer(id);
-    const records: number[][] = [];
-    let unlock = 0;
-    for (const area of this.areas) {
-      const values = plan.slots[area.id];
-      if (!Array.isArray(values) || values.length !== area.size) throw new Error('The planner containers do not match this database build.');
-      values.forEach((item, index) => {
-        if (item === null) return;
-        this.validateItem(item, area, index);
-        const metadata = plannerItemMetadata(plan, area.id, index, this.items, this.build)!;
-        if (!restoreItemMetadata(metadata)) throw new Error(`Invalid item metadata in ${area.id} slot ${index + 1}.`);
-        const timeLimit = resolveTimeLimit(metadata.timeLimit, exportedAt), [type, itemID] = item.split('-').map(Number);
-        records.push([id, area.start + index, itemID, type, metadata.opt, timeLimit]);
-        unlock |= area.unlock;
-      });
-    }
+    return this.exportPlayers([{ player: id, name: this.getPlayer(id).name, plan }], unlockBanks, exportedAt);
+  }
+
+  exportPlayers(characters: DatabaseExportCharacter[], unlockBanks = false, exportedAt = Math.floor(Date.now() / 1000)): Uint8Array {
+    if (!characters.length || new Set(characters.map(character => character.player)).size !== characters.length) throw new Error('Choose one or more different players.');
+    // Validate every character before changing any records. All writes share one transaction.
+    const changes = characters.map(({ player: id, name, plan }) => {
+      if (ignKey(this.getPlayer(id).name) !== ignKey(name)) throw new Error(`IGN ${name} does not match the selected database player.`);
+      const records: number[][] = [];
+      let unlock = 0;
+      for (const area of this.areas) {
+        const values = plan.slots[area.id];
+        if (!Array.isArray(values) || values.length !== area.size) throw new Error('The planner containers do not match this database build.');
+        values.forEach((item, index) => {
+          if (item === null) return;
+          this.validateItem(item, area, index);
+          const metadata = plannerItemMetadata(plan, area.id, index, this.items, this.build)!;
+          if (!restoreItemMetadata(metadata)) throw new Error(`Invalid item metadata in ${area.id} slot ${index + 1}.`);
+          const timeLimit = resolveTimeLimit(metadata.timeLimit, exportedAt), [type, itemID] = item.split('-').map(Number);
+          records.push([id, area.start + index, itemID, type, metadata.opt, timeLimit]);
+          unlock |= area.unlock;
+        });
+      }
+      return { id, records, unlock };
+    });
     this.db.run('PRAGMA foreign_keys = ON; BEGIN IMMEDIATE TRANSACTION;');
     try {
-      for (const area of this.areas) this.db.run('DELETE FROM Inventory WHERE PlayerID = ? AND Slot >= ? AND Slot < ?', [id, area.start, area.start + area.size]);
       const statement = this.db.prepare('INSERT INTO Inventory (PlayerID, Slot, ID, Type, Opt, TimeLimit) VALUES (?, ?, ?, ?, ?, ?)');
-      try { for (const record of records) statement.run(record); } finally { statement.free(); }
-      if (unlockBanks && unlock) this.db.run('UPDATE Players SET BankOwnership = BankOwnership | ? WHERE PlayerID = ?', [unlock, id]);
+      try {
+        for (const { id, records, unlock } of changes) {
+          for (const area of this.areas) this.db.run('DELETE FROM Inventory WHERE PlayerID = ? AND Slot >= ? AND Slot < ?', [id, area.start, area.start + area.size]);
+          for (const record of records) statement.run(record);
+          if (unlockBanks && unlock) this.db.run('UPDATE Players SET BankOwnership = BankOwnership | ? WHERE PlayerID = ?', [unlock, id]);
+        }
+      } finally { statement.free(); }
       this.db.run('COMMIT;');
     } catch (error) { this.db.run('ROLLBACK;'); throw error; }
     return this.db.export();

@@ -1,7 +1,8 @@
 import { combinedAppearance, defaultItemMetadata, encodeTimeLimit, itemInteger, parseTimeLimit, restoreItemMetadata, sameItemMetadata, type PlannerItemMetadata } from './inventoryItemMetadata';
 
 export interface PlannerContainer { id: string; name: string; columns: number; size: number }
-export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]> }
+export interface PlannerCharacter { id: string; name: string; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]> }
+export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]>; characters?: PlannerCharacter[]; activeCharacterId?: string; nextCharacterNumber?: number }
 export interface PlannerSelection { area: string; indices: number[]; anchor: number }
 export interface StagingLane { id: string; name: string; indices: number[]; cells: (number | null)[] }
 export interface PlannerPoint { x: number; y: number }
@@ -208,6 +209,19 @@ export function plannerStagingPositions(lanes: readonly StagingLane[], layout: '
 
 export function samePlannerState(a: PlannerState, b: PlannerState, items: ReadonlyMap<string, { typeId: number }>): boolean {
   if (a === b) return true;
+  if (a.characters || b.characters) {
+    if (!a.characters || !b.characters || a.characters.length !== b.characters.length) return false;
+    if (a.characters.some((character, index) => {
+      const other = b.characters![index];
+      if (character.id !== other.id || character.name !== other.name) return true;
+      const first = character.id === a.activeCharacterId ? a : character;
+      const second = other.id === b.activeCharacterId ? b : other;
+      return !samePlannerState({ staging: [], slots: first.slots, slotMetadata: first.slotMetadata },
+        { staging: [], slots: second.slots, slotMetadata: second.slotMetadata }, items);
+    })) return false;
+    return samePlannerState({ staging: a.staging, stagingOffsets: a.stagingOffsets, slots: {} },
+      { staging: b.staging, stagingOffsets: b.stagingOffsets, slots: {} }, items);
+  }
   if (a.staging.length !== b.staging.length) return false;
   const areas = Object.keys(a.slots);
   if (areas.length !== Object.keys(b.slots).length || areas.some((area) => {
@@ -430,7 +444,7 @@ export function planCsv(state: PlannerState, containers: PlannerContainer[], bui
   return '\uFEFF' + rows.map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }
 
-function csvRows(text: string): string[][] {
+export function csvRows(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], field = '', quoted = false, closedQuote = false;
   const endField = () => { row.push(field); field = ''; closedQuote = false; };

@@ -24,6 +24,9 @@ worker.onmessage = ({ data }) => {
       } else {
         if (!database) throw new Error('Select a server database first.');
         if (data.type === 'search') result = database.searchPlayers(data.query);
+        else if (data.type === 'match') result = database.matchPlayers(data.names);
+        else if (data.type === 'import-many') result = database.importPlayers(data.players);
+        else if (data.type === 'export-many') result = database.exportPlayers(data.characters, data.unlockBanks).slice().buffer as ArrayBuffer;
         else if (data.type === 'import') result = database.importPlayer(data.player);
         else result = database.exportPlayer(data.player, data.plan, data.unlockBanks).slice().buffer as ArrayBuffer;
       }

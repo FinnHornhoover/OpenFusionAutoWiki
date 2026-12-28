@@ -8,11 +8,13 @@ import InventorySortDialog from '../components/InventorySortDialog';
 import InventoryMoveDialog from '../components/InventoryMoveDialog';
 import InventoryItemDialog, { type EditablePlannerItem } from '../components/InventoryItemDialog';
 import InventoryTransferDialog from '../components/InventoryTransferDialog';
+import InventoryCharacters from '../components/InventoryCharacters';
+import { addPlannerCharacter, characterPlanCsv, deletePlannerCharacter, ignKey, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, renamePlannerCharacter, restorePlannerCharacters, retainAddedCharacters, retainCharacterRename, selectPlannerCharacter } from '../data/inventoryCharacters';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
-import { addStagingItems, clearPlannerAreas, editPlannerItem, emptyPlan, importPlanCsv, moveStagingItems, placeSelection, placeStagingSelection, planCsv, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, restorePlan, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
+import { addStagingItems, clearPlannerAreas, editPlannerItem, moveStagingItems, placeSelection, placeStagingSelection, plannerAppearanceId, plannerAreaItems, plannerContainers, plannerInventoryCanvas, plannerItemMetadata, plannerSlotLocation, plannerStagingLanes, plannerStagingPositions, plannerWornOrder, plannerWornSlots, removeSelection, samePlannerState, type PlannerContainer, type PlannerSelection, type PlannerState, type StagingLane } from '../data/inventoryPlanner';
 import { combinedAppearance, expiryLabel } from '../data/inventoryItemMetadata';
 import { useItemTradeability } from '../data/itemTradeability';
 import { restoreSortOptions, sortInventoryPlan, type InventorySortOptions } from '../data/inventorySort';
@@ -73,14 +75,16 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const consumedStagingRequest = useRef<string | null>(null);
   const drops = useIndex<PlannerDropSource>(build, 'inventory-planner-drops');
   const containers = useMemo(() => plannerContainers(build), [build]);
-  const storageKey = `inventory-planner:v1:${build}`;
+  const storageKey = `inventory-planner:v2:${build}`;
   const [storageError, setStorageError] = useState(false);
-  const [history, setHistory] = useState<{ past: PlannerState[]; present: PlannerState; future: PlannerState[] }>(() => {
-    let present = emptyPlan(containers);
-    try { present = restorePlan(JSON.parse(localStorage.getItem(storageKey) ?? 'null'), containers, new Map(items.map((item) => [item.id, item])), build); } catch { /* Start a usable empty plan if storage is unavailable. */ }
+  const [history, updateHistory] = useState<{ past: PlannerState[]; present: PlannerState; future: PlannerState[] }>(() => {
+    let saved: unknown = null;
+    try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(`inventory-planner:v1:${build}`) ?? 'null'); } catch { /* Start a usable empty plan if storage is unavailable. */ }
+    const present = restorePlannerCharacters(saved, containers, new Map(items.map(item => [item.id, item])), build);
     return { past: [], present, future: [] };
   });
   const plan = history.present;
+  const characters = useMemo(() => plannerCharacters(plan), [plan]);
   const [transferRequest, setTransferRequest] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
   const [editRequest, setEditRequest] = useState<{ choice: EditablePlannerItem; opener: HTMLElement } | null>(null);
   const transferGeneration = useRef(0);
@@ -245,7 +249,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   useEffect(() => cancelItemPress(), [plan]);
 
   useEffect(() => {
-    try { localStorage.setItem(storageKey, JSON.stringify(plan)); setStorageError(false); }
+    try { localStorage.setItem(storageKey, JSON.stringify({ ...plan, characters: plannerCharacters(plan) })); setStorageError(false); }
     catch { setStorageError(true); }
   }, [plan, storageKey]);
 
@@ -335,11 +339,39 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     };
   }, []);
 
-  function commit(next: PlannerState) {
+  function setHistory(update: (previous: typeof history) => typeof history, retainAdditions = true) {
+    updateHistory(previous => {
+      const next = update(previous);
+      if (next === previous || !retainAdditions) return next;
+      const known = new Set([previous.present, ...previous.past, ...previous.future].flatMap(state => plannerCharacters(state).map(character => character.id)));
+      const added = plannerCharacters(next.present).filter(character => !known.has(character.id));
+      if (!added.length) return next;
+      const retain = (state: PlannerState) => retainAddedCharacters(state, added, containers, next.present.nextCharacterNumber ?? 1);
+      return { ...next, past: next.past.map(retain), future: next.future.map(retain) };
+    });
+  }
+
+  function commit(next: PlannerState, retainAdditions = true) {
     setHistory((previous) => samePlannerState(previous.present, next, itemMap) ? previous
-      : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] });
+      : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] }, retainAdditions);
     setSelection(null);
     setMessage('');
+  }
+
+  function renameCharacter(id: string, name: string) {
+    const validated = plannerCharacters(renamePlannerCharacter(plan, id, name)).find(character => character.id === id)!.name;
+    if (characters.find(character => character.id === id)!.name === validated) return;
+    if ([...history.past, ...history.future].some(state => {
+      const snapshot = plannerCharacters(state);
+      return snapshot.some(character => character.id === id) && snapshot.some(character => character.id !== id && ignKey(character.name) === ignKey(validated));
+    })) {
+      throw new Error('This IGN belongs to a character in Undo/Redo history.');
+    }
+    setHistory(previous => {
+      const rename = (state: PlannerState) => retainCharacterRename(state, id, validated);
+      return { past: previous.past.map(rename), present: rename(previous.present), future: previous.future.map(rename) };
+    });
+    setSelection(null); setMessage('');
   }
 
   function undo() {
@@ -849,7 +881,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
 
   function exportCsv() {
-    const url = URL.createObjectURL(new Blob([planCsv(plan, containers, build, itemMap)], { type: 'text/csv;charset=utf-8;' }));
+    const url = URL.createObjectURL(new Blob([characterPlanCsv(plan, containers, build, itemMap)], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a'); link.href = url; link.download = `${build}-inventory-plan.csv`;
     document.body.append(link); link.click(); link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -860,7 +892,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     if (file.size > 5 * 1024 * 1024) throw new Error('CSV must be smaller than 5 MB.');
     const text = await file.text();
     if (!alive.current || generation !== transferGeneration.current) return;
-    const next = importPlanCsv(text, containers, build, itemMap);
+    const next = importCharacterPlanCsv(text, plan, containers, build, itemMap);
     finishDrag(); commit(next);
   }
 
@@ -910,6 +942,21 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           </div>
         </div>
       </div>
+      <InventoryCharacters characters={characters} active={plan.activeCharacterId!}
+        onSelect={id => {
+          cancelSort(); finishDrag(); cancelMarquee(); setSelection(null); setEditRequest(null); setMessage('');
+          setHistory(previous => ({ ...previous, present: selectPlannerCharacter(previous.present, id) }));
+        }}
+        onAdd={() => {
+          cancelSort(); finishDrag(); cancelMarquee(); setSelection(null); setEditRequest(null); setMessage('');
+          setHistory(previous => ({ ...previous, present: addPlannerCharacter(previous.present, containers) }));
+        }}
+        onRename={renameCharacter}
+        onDelete={id => {
+          cancelSort(); finishDrag(); cancelMarquee();
+          // The automatic empty replacement belongs to deletion's Undo/Redo, unlike an explicit Add.
+          commit(deletePlannerCharacter(plan, id), characters.length > 1);
+        }} />
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
       {tradeability.error && <p role="alert">{tradeability.error} <button type="button" onClick={tradeability.retry}>Retry</button></p>}
@@ -981,6 +1028,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       </div>
     </header>
     <div className="planner-containers">
+      <div id="planner-character-storage" role="region" aria-label={`${characters.find(character => character.id === plan.activeCharacterId)!.name} inventory and banks`}>
       {containers.filter((container) => container.id !== 'equipment').map((container) => <section key={container.id} className="planner-panel planner-storage" aria-labelledby={`planner-${container.id}-title`}>
         <div className="planner-panel-heading">
           <div className="planner-container-heading">
@@ -1025,6 +1073,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           </div> : storageGrid(container)}
         </div>
       </section>)}
+      </div>
     </div>
     {addRequest && <InventoryAddDialog build={build} request={addRequest} onCancel={() => setAddRequest(null)}
       onAdd={(ids) => { add(ids); setAddRequest(null); }} />}
@@ -1038,11 +1087,11 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         });
         setEditRequest(null); setMessage('');
       }} />}
-    {transferRequest && <InventoryTransferDialog {...transferRequest} build={build} items={items} plan={plan}
+    {transferRequest && <InventoryTransferDialog {...transferRequest} build={build} items={items} characters={characters}
       onImport={importCsv} onExport={exportCsv} onCancel={cancelTransfer} onDatabaseImport={(imported) => {
         finishDrag();
         setHistory(previous => {
-          const next = { ...imported, staging: previous.present.staging, stagingOffsets: previous.present.stagingOffsets };
+          const next = importPlannerCharacters(previous.present, imported, containers);
           return samePlannerState(previous.present, next, itemMap) ? previous
             : { past: [...previous.past.slice(-49), previous.present], present: next, future: [] };
         });

@@ -1,5 +1,6 @@
-import type { DatabaseItem, DatabasePlayer, InventoryDatabaseInfo } from './inventoryDatabase';
+import type { DatabaseCharacterMatch, DatabaseExportCharacter, DatabaseItem, DatabasePlayer, InventoryDatabaseInfo } from './inventoryDatabase';
 import type { InventoryDatabaseAction, InventoryDatabaseResponse, InventoryDatabaseResult } from './inventoryDatabaseProtocol';
+import type { ImportedPlannerCharacter } from './inventoryCharacters';
 import type { PlannerState } from './inventoryPlanner';
 
 export class InventoryDatabaseClient {
@@ -34,6 +35,9 @@ export class InventoryDatabaseClient {
     return this.request<InventoryDatabaseInfo>({ type: 'open', bytes, build, items }, [bytes]);
   }
   search(query: string): Promise<DatabasePlayer[]> { return this.request({ type: 'search', query }); }
+  matchPlayers(names: string[]): Promise<DatabaseCharacterMatch[]> { return this.request({ type: 'match', names }); }
+  importPlayers(players: number[]): Promise<ImportedPlannerCharacter[]> { return this.request({ type: 'import-many', players }); }
+  exportPlayers(characters: DatabaseExportCharacter[], unlockBanks: boolean): Promise<ArrayBuffer> { return this.request({ type: 'export-many', characters, unlockBanks }); }
   importPlayer(player: number): Promise<PlannerState> { return this.request({ type: 'import', player }); }
   exportPlayer(player: number, plan: PlannerState, unlockBanks: boolean): Promise<ArrayBuffer> { return this.request({ type: 'export', player, plan, unlockBanks }); }
   close(error = new Error('Database operation canceled.')): void {
