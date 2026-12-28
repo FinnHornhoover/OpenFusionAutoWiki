@@ -329,6 +329,7 @@ export function removeSelection(state: PlannerState, selection: PlannerSelection
 /** Move fitting offsets; grid moves retain displaced items, and staging stores plain appearances. */
 export function placeSelection(state: PlannerState, selection: PlannerSelection, target: string, index: number, containers: PlannerContainer[], stagingPositions?: ReadonlyMap<number, PlannerPoint>, items?: ReadonlyMap<string, unknown>, build = ''): PlannerState | null {
   const source = plannerAreaItems(state, selection.area);
+  if (!source) return null;
   const indices = [...new Set(selection.indices)].filter((i) => source[i]).sort((a, b) => a - b);
   if (!indices.length) return null;
   if (target === 'staging') {
@@ -345,8 +346,9 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
     return placeStagingSelection(state, selection, lane.id, position, new Map(), true);
   }
   const canvas: PlannerContainer = { id: plannerInventoryCanvas, name: 'Inventory', columns: 6, size: 60 };
-  const destination = target === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === target)!;
+  const destination = target === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === target);
   const origin = selection.area === plannerInventoryCanvas ? canvas : containers.find((c) => c.id === selection.area);
+  if (!destination || !origin && selection.area !== 'staging') return null;
   const anchor = indices.includes(selection.anchor) ? selection.anchor : indices[0];
   const pointFor = (i: number): PlannerPoint | undefined => {
     if (origin?.id === 'equipment') return { x: 0, y: plannerWornOrder.indexOf(i) };
@@ -372,6 +374,11 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
   if (!fitted.length || new Set(fitted.map(({ to }) => to)).size !== fitted.length) return null;
   const slots = { ...state.slots };
   const slotMetadata = { ...state.slotMetadata };
+  // Capture appearances before overwriting occupied slots. Staging intentionally drops metadata.
+  const displacedToStaging = origin ? [] : fitted.flatMap(({ to }) => {
+    const id = plannerAppearanceId(state, target, to);
+    return id ? [id] : [];
+  });
   const key = (location: { area: string; index: number }) => `${location.area}:${location.index}`;
   const write = (location: { area: string; index: number }, id: string | null, metadata: PlannerItemMetadata | null = null) => {
     if (slots[location.area] === state.slots[location.area]) slots[location.area] = [...slots[location.area]];
@@ -396,7 +403,10 @@ export function placeSelection(state: PlannerState, selection: PlannerSelection,
   // A swap out of a worn slot must not leave an incompatible displaced item in it.
   if (slots.equipment?.some((id, i) => id !== null && !fitsWornSlot(i, id))) return null;
   const next = { ...state, slots, slotMetadata };
-  return origin ? next : removeSelection(next, { ...selection, indices: fitted.map(({ from }) => from) });
+  if (origin) return next;
+  // Remove only successful placements before prepending swapped items: their new indices differ.
+  const remaining = removeSelection(next, { ...selection, indices: fitted.map(({ from }) => from) });
+  return addStagingItems(remaining, displacedToStaging, new Map());
 }
 
 export function planCsv(state: PlannerState, containers: PlannerContainer[], build: string, items: ReadonlyMap<string, { name: string }>): string {
