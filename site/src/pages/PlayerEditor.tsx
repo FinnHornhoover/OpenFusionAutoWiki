@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import InventoryCharacters from '../components/InventoryCharacters';
 import PlayerPreview from '../components/PlayerPreview';
@@ -34,6 +34,32 @@ function Editor({ build }: { build: string }) {
   const [data, setData] = useState<PlayerEditorData | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [storageError, setStorageError] = useState(false), [attempt, setAttempt] = useState(0);
   const [past, setPast] = useState<Edit[]>([]), [future, setFuture] = useState<Edit[]>([]);
   const [transfer, setTransfer] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = sidebar.current!;
+    let frame: number | null = null;
+    const update = () => {
+      const stickyTop = parseFloat(getComputedStyle(node).top);
+      if (!Number.isFinite(stickyTop)) { node.style.removeProperty('--player-editor-available-height'); return; }
+      const top = Math.max(stickyTop, node.getBoundingClientRect().top);
+      node.style.setProperty('--player-editor-available-height', `${Math.max(0, window.innerHeight - top - 12)}px`);
+    };
+    const scroll = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => { frame = null; update(); });
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', scroll, { passive: true });
+    update();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', scroll);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, []);
   const label = entry?.displayName ?? build;
   useDocumentTitle(`Player Editor${TITLE_SEPARATOR}${label}`);
   useEffect(() => {
@@ -105,6 +131,8 @@ function Editor({ build }: { build: string }) {
     writeCharacterRoster(build, nextRoster); setWorkspace(reconcilePlayerWorkspace(next, nextRoster, data, build)); setPast([]); setFuture([]); setNotice(summary); setError('');
   };
   return <section className="player-editor planner-ui"><p className="breadcrumb muted"><Link to={`/${build}`}>{label}</Link></p><h1>Player Editor</h1>
+    <div className="player-editor-layout">
+    <aside className="player-editor-sidebar" ref={sidebar}>
     <header className="planner-control-panel player-editor-toolbar">
       <div className="planner-header-controls"><div className="planner-actions" role="group" aria-label="Player editor actions"><PlannerHistoryControls canUndo={canUndo} canRedo={canRedo} onUndo={() => history(false)} onRedo={() => history(true)} /><PlannerTransferControls importDisabled={!data} exportDisabled={!data || !active} onImport={event => setTransfer({ mode: 'import', opener: event.currentTarget })} onExport={event => setTransfer({ mode: 'export', opener: event.currentTarget })} /></div></div>
       <InventoryCharacters controls="player-editor-sections" characters={roster.characters} active={activeName?.id ?? roster.characters[0].id} deleteDescription={`Delete player settings for ${activeName?.name ?? roster.characters[0].name}?`} onSelect={id => setWorkspace(previous => ({ ...previous, selected: id }))}
@@ -112,10 +140,15 @@ function Editor({ build }: { build: string }) {
         onRename={(id, name) => writeCharacterRoster(build, renameRosterCharacter(readCharacterRoster(build), id, name))}
         onDelete={id => { const next = deleteRosterCharacter(readCharacterRoster(build), id); writeCharacterRoster(build, next); setWorkspace(previous => { const players = { ...previous.players }; delete players[id]; return { players, selected: previous.selected === id ? next.characters[0].id : previous.selected }; }); setPast(h => h.filter(v => v.id !== id)); setFuture(h => h.filter(v => v.id !== id)); }} />
     </header>
+    {active && data && <PlayerPreview key={workspace.selected} build={build} name={activeName!.name} appearance={active.appearance} />}
+    </aside>
+    <div className="player-editor-main">
     {error && <p role="alert" className="player-editor-error">{error}</p>}{storageError && <p role="alert">Autosave unavailable.</p>}
     {!data && <p role="status">Loading player data… <PlannerButton type="button" onClick={() => setAttempt(n => n + 1)}>Retry</PlannerButton></p>}
     {notice && <details className="planner-panel player-editor-summary"><summary>Transfer summary</summary><pre>{notice}</pre></details>}
-    {active && data && <div className="player-editor-grid" id="player-editor-sections" key={workspace.selected}><PlayerPreview build={build} name={activeName!.name} appearance={active.appearance} /><EditorAppearance player={active} build={build} data={data} onChange={change} /><EditorProfile build={build} fmCap={stats.rows?.find(r => r.level === Number(active.profile.Level))?.fmLimit ?? TAROS_CAP} player={active} onChange={change} /><EditorPosition player={active} data={data} onChange={change} /><EditorBoosters player={active} build={build} onChange={change} /><EditorNanos player={active} data={data} onChange={change} /><EditorMissions player={active} data={data} onChange={change} /><EditorUnlocks player={active} data={data} build={build} onChange={change} /><EditorRecords player={active} data={data} onChange={change} /></div>}
+    {active && data && <div className="player-editor-grid" id="player-editor-sections" key={workspace.selected}><EditorAppearance player={active} build={build} data={data} onChange={change} /><EditorProfile build={build} fmCap={stats.rows?.find(r => r.level === Number(active.profile.Level))?.fmLimit ?? TAROS_CAP} player={active} onChange={change} /><EditorPosition player={active} data={data} onChange={change} /><EditorBoosters player={active} build={build} onChange={change} /><EditorNanos player={active} data={data} onChange={change} /><EditorMissions player={active} data={data} onChange={change} /><EditorUnlocks player={active} data={data} build={build} onChange={change} /><EditorRecords player={active} data={data} onChange={change} /></div>}
+    </div>
+    </div>
     {transfer && data && <PlayerTransferDialog {...transfer} build={build} data={data} characters={roster.characters.filter(c => workspace.players[c.id]).map(c => ({ ...c, player: setPortableName(workspace.players[c.id], c.name) }))} onImport={imported} onCancel={() => setTransfer(null)} />}
   </section>;
 }
