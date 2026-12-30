@@ -179,8 +179,6 @@ function validatePlayer(p: EditorPlayer, original: EditorPlayer | undefined, cat
     if (same(b, original?.boosters.find(v => v.slot === b.slot))) continue;
     if ([104, 20200109].includes(protocol) || ![9, 10, 11].includes(b.slot) || b.id !== [155, 153, 154][b.slot - 9] || b.opt !== 1 || !validTimeLimit(b.time) || resolveTimeLimit(b.time, exportedAt) <= 0) throw new Error('Invalid booster registration or expiry.');
   }
-  if (new Set(p.friends).size !== p.friends.length || new Set(p.blocks).size !== p.blocks.length || p.friends.includes(p.id) || p.blocks.includes(p.id)) throw new Error('Invalid relationship list.');
-  if ((!same(p.friends, original?.friends) || !same(p.blocks, original?.blocks)) && p.friends.length + p.blocks.length > 50) throw new Error('Friends and blocked players share a 50-entry limit.');
   for (const r of p.races) if (!same(r, original?.races.find(v => v.key === r.key))) {
     ints([r.course, r.score, r.rings], 'race result');
     if (r.course < 1 || r.score < 0 || r.rings < 0 || catalog.courses && !catalog.courses.some(c => c.id === r.course)) throw new Error('Choose a valid race course and non-negative results.');
@@ -191,7 +189,7 @@ function validatePlayer(p: EditorPlayer, original: EditorPlayer | undefined, cat
 export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, request: EditorExport, build: string, items: DatabaseItem[]): void {
   const exportedAt = Math.floor(Date.now() / 1000);
   if (baseline.protocol !== databaseProtocolForBuild(build)) throw new Error('Choose a destination database compatible with this build. Import foreign characters through conversion first.');
-  const editedTables = ['players', 'appearances', 'inventory', 'questitems', 'nanos', 'runningquests', 'buddyships', 'blocks', 'raceresults', 'redeemedcodes', 'accounts'];
+  const editedTables = ['players', 'appearances', 'inventory', 'questitems', 'nanos', 'runningquests', 'raceresults', 'redeemedcodes', 'accounts'];
   if (rows(db, "SELECT tbl_name FROM sqlite_master WHERE type='trigger'").some(r => editedTables.includes(String(r[0]).toLowerCase()))) throw new Error('Custom triggers on editable player tables are not supported.');
   if (new Set(request.players.map(p => p.id)).size !== request.players.length || new Set(request.accounts.map(a => a.id)).size !== request.accounts.length) throw new Error('Duplicate export entries.');
   const accountMap = new Map(baseline.accounts.map(a => [a.id, a]));
@@ -220,18 +218,6 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
     if (names.has(name) || slots.has(slot)) throw new Error('Character names and account slots must be unique.');
     names.add(name);
     slots.add(slot);
-    const prev = baseline.players.find(v => v.id === p.id);
-    for (const target of [...p.friends, ...p.blocks]) if (!finalPlayers.has(target) && ![...(prev?.friends ?? []), ...(prev?.blocks ?? [])].includes(target)) throw new Error('A related character is missing.');
-  }
-  for (const p of finalPlayers.values()) {
-    const old = baseline.players.find(v => v.id === p.id);
-    const friends = new Set(p.friends);
-    for (const edited of request.players) if (edited.id !== p.id) {
-      const prev = baseline.players.find(v => v.id === edited.id);
-      if (edited.friends.includes(p.id) && !prev?.friends.includes(p.id)) friends.add(edited.id);
-      if (!edited.friends.includes(p.id) && prev?.friends.includes(p.id)) friends.delete(edited.id);
-    }
-    if ((friends.size !== (old?.friends.length ?? 0) || !same(p.blocks, old?.blocks)) && friends.size + p.blocks.length > 50) throw new Error('The destination friend list would exceed 50 entries.');
   }
   db.run('BEGIN IMMEDIATE TRANSACTION');
   try {
@@ -311,10 +297,6 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
         db.run('DELETE FROM Inventory WHERE PlayerID=? AND Slot=?', [id, slot]);
         if (b) db.run('INSERT INTO Inventory (PlayerID,Slot,ID,Type,Opt,TimeLimit) VALUES (?,?,?,7,?,?)', [id, slot, b.id, b.opt, resolveTimeLimit(b.time, exportedAt)]);
       }
-      for (const friend of prev?.friends ?? []) if (!p.friends.includes(friend)) db.run('DELETE FROM Buddyships WHERE (PlayerAID=? AND PlayerBID=?) OR (PlayerAID=? AND PlayerBID=?)', [id, resolve(friend), resolve(friend), id]);
-      for (const friend of p.friends) if (!prev?.friends.includes(friend) && !rows(db, 'SELECT 1 FROM Buddyships WHERE (PlayerAID=? AND PlayerBID=?) OR (PlayerAID=? AND PlayerBID=?)', [id, resolve(friend), resolve(friend), id]).length) db.run('INSERT INTO Buddyships (PlayerAID,PlayerBID) VALUES (?,?)', [id, resolve(friend)]);
-      for (const blocked of prev?.blocks ?? []) if (!p.blocks.includes(blocked)) db.run('DELETE FROM Blocks WHERE PlayerID=? AND BlockedPlayerID=?', [id, resolve(blocked)]);
-      for (const blocked of p.blocks) if (!prev?.blocks.includes(blocked)) db.run('INSERT INTO Blocks (PlayerID,BlockedPlayerID) VALUES (?,?)', [id, resolve(blocked)]);
       for (const r of prev?.races ?? []) if (!p.races.some(v => v.key === r.key)) db.run('DELETE FROM RaceResults WHERE PlayerID=? AND rowid=?', [id, r.key]);
       for (const r of p.races) {
         const old = prev?.races.find(v => v.key === r.key);

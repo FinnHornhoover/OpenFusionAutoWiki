@@ -46,18 +46,13 @@ export function databasePlayerDocument(player: EditorPlayer, snapshot: EditorSna
   return portablePlayer(player, new Map(snapshot.players.map(p => [p.id, playerName(p)])));
 }
 
-/** Resolve names and rebase record keys against the destination database. */
-export function preparePlayerExport(document: PortablePlayer, target: EditorPlayer, snapshot: EditorSnapshot, data: PlayerEditorData): { player: EditorPlayer; warnings: string[] } {
+/** Rebase record keys while preserving destination-only data. */
+export function preparePlayerExport(document: PortablePlayer, target: EditorPlayer, data: PlayerEditorData): { player: EditorPlayer; warnings: string[] } {
   const warnings: string[] = [];
-  const resolve = (name: string): number[] => {
-    const matches = snapshot.players.filter(p => ignKey(playerName(p)) === ignKey(name));
-    if (matches.length !== 1) { warnings.push(`${name}: related character not uniquely found; excluded.`); return []; }
-    return [matches[0].id];
-  };
   const usedRaces = new Set<string>();
   const player: EditorPlayer = { ...structuredClone(document), id: target.id, hints: target.hints,
     profile: { ...document.profile, PayZoneFlag: 1, FirstName: target.profile.FirstName, LastName: target.profile.LastName, AccountID: target.profile.AccountID, Slot: target.profile.Slot },
-    friends: document.friends.flatMap(resolve), blocks: document.blocks.flatMap(resolve),
+    friends: [...target.friends], blocks: [...target.blocks],
     nanos: document.nanos.map(n => ({ id: n.id, skill: n.skill, stamina: target.nanos.find(v => v.id === n.id)?.stamina ?? 150 })),
     tasks: document.tasks.flatMap((task, index) => {
       // A mission explicitly started in the editor is a restart, even if its counters

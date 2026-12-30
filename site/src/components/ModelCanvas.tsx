@@ -11,7 +11,7 @@ function clock(seconds: number): string {
   return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}`;
 }
 
-export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView = false, showControls = true, options }: { variant: PreviewVariant; baseUrl: string; audioFile?: string; preserveView?: boolean; showControls?: boolean; options?: ReactNode }) {
+export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView = false, showControls = true, frameAction = true, options }: { variant: PreviewVariant; baseUrl: string; audioFile?: string; preserveView?: boolean; showControls?: boolean; frameAction?: boolean; options?: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer>();
   const savedView = useRef<ViewState>();
@@ -46,7 +46,7 @@ export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView 
     setReady(false);
     setPlayback({ ...INITIAL, paused });
     void mountViewer(container.current, variant, baseUrl, controller.signal, {
-      paused, audioFile,
+      paused, audioFile, frameAction,
       view: preserveView ? savedView.current : undefined,
       onPlayback: (state) => { if (showControls && !controller.signal.aborted) { playbackRef.current = state; setPlayback(state); } },
     }).then((instance) => {
@@ -67,7 +67,7 @@ export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView 
       viewer.current?.dispose();
       viewer.current = undefined;
     };
-  }, [variant, baseUrl, audioFile, attempt, preserveView, showControls]);
+  }, [variant, baseUrl, audioFile, attempt, preserveView, showControls, frameAction]);
 
   const select = (name: string): void => {
     const request = ++animationRequest.current;

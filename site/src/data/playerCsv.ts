@@ -18,6 +18,7 @@ export function playerCsv(build: string, characters: { name: string; player: Por
     else add('appearance', 'value', null);
     for (const field of masks) add(field, 'value', player[field]);
     for (const section of arrays) {
+      if (section === 'friends' || section === 'blocks') continue;
       if (!player[section].length) add(section, 'empty', []);
       player[section].forEach((value, index) => {
         if (section === 'tasks' || section === 'races') { const { key: _key, ...rest } = value as { key: string }; add(section, String(index + 1), rest); }
@@ -86,6 +87,8 @@ export function importPlayerCsv(text: string, build: string): { name?: string; p
     for (const mask of masks) player[mask] = sections.get(mask)?.get('value');
     for (const array of arrays) {
       const entries = sections.get(array);
+      // Older CSVs may contain relationships; new exports omit this read-only data.
+      if (!entries && (array === 'friends' || array === 'blocks')) { player[array] = []; continue; }
       if (!entries) throw new Error(`Missing ${array} data.`);
       if (entries.has('empty') && (entries.size !== 1 || JSON.stringify(entries.get('empty')) !== '[]')) throw new Error(`Invalid empty ${array}.`);
       player[array] = [...entries].filter(([key]) => key !== 'empty').sort((a, b) => Number(a[0]) - Number(b[0])).map(([key, value]) => {

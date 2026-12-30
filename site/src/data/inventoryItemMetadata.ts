@@ -50,7 +50,7 @@ export function parseTimeLimit(value: string): PlannerTimeLimit {
 
 export function resolveTimeLimit(value: PlannerTimeLimit, exportedAt = Math.floor(Date.now() / 1000)): number {
   const timestamp = typeof value === 'number' ? value : exportedAt + value.afterExportSeconds;
-  if (!itemInteger(timestamp)) throw new Error('Expiration must be on or before 19 January 2038, 03:14:07 UTC.');
+  if (!itemInteger(timestamp)) throw new Error('Expiration must be on or before 2038-01-19 03:14:07 UTC.');
   return timestamp;
 }
 

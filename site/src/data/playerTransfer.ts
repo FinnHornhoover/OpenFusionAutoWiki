@@ -64,7 +64,7 @@ export function convertPlayer(source: EditorPlayer, from: PlayerEditorData, to: 
   }
   if (build === 'retrobution') player.profile.BankOwnership = source.profile.BankOwnership;
   player = completeNanoRewards(player, player.nanos.map(n => n.id), to.catalog);
-  warnings.push('Hints, social links, racing history and code history are not copied across builds.');
+  warnings.push('Hints, racing history and code history are not copied across builds.');
   return {
     player,
     warnings

@@ -1,15 +1,16 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { PlannerButton, PlannerDialog, PlannerPanel, PlannerScroll, PlannerTrashButton } from './PlannerUi';
 import Icon from './Icon';
-import { appearanceFields, completeAllMissions, maskBit, playerName, resetAllMissions, setMaskBit, supportsBoosters, unlockEligibleNanos, type EditorPlayer, type ProfileField } from '../data/playerEditor';
+import { appearanceFields, completeAllMissions, maskBit, resetAllMissions, setMaskBit, supportsBoosters, unlockEligibleNanos, type EditorPlayer, type ProfileField } from '../data/playerEditor';
 import type { PlayerEditorData } from '../data/playerEditorCatalog';
+import { latestRacingTimeForScore, racingScore } from '../data/racingScore';
 import { appearanceColors, bodyNames, heightNames } from '../data/playerAppearance';
 import { activeMissionSlots, canStartMission, missionKind, missionSlotGroups } from '../data/playerMissionSlots';
 import { availableGuides, TAROS_CAP, WARP_HEIGHT } from '../data/playerProfileRules';
 import { useIndex } from '../data/useIndex';
 import type { Area, ItemIndexEntry, NanoPower, Ref } from '../data/types';
 import { MINIMAP_PX, PX_PER_GAME_UNIT, worldToPx } from '../data/minimapCoords';
-import type { PlannerTimeLimit } from '../data/inventoryItemMetadata';
+import { MAX_ITEM_INTEGER, type PlannerTimeLimit } from '../data/inventoryItemMetadata';
 export function EditorDialog({
   title,
   children,
@@ -25,6 +26,11 @@ export function EditorDialog({
     <fieldset disabled={busy}>{children}</fieldset>
   </PlannerDialog>;
 }
+function clampNumberInput(text: string, min: number, max: number): string {
+  if (!text) return text;
+  const value = Number(text);
+  return value < min ? String(min) : value > max ? String(max) : text;
+}
 export function EditorNumber({
   label,
   value,
@@ -35,15 +41,16 @@ export function EditorNumber({
   label: string;
   value: number;
   onChange: (n: number) => void;
-  min?: number;
-  max?: number;
+  min: number;
+  max: number;
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   return <label>{label}<input type="number" min={min} max={max} step="1" value={text} onChange={e => {
-      setText(e.target.value);
-      const n = Number(e.target.value);
-      if (e.target.value && Number.isSafeInteger(n) && (min === undefined || n >= min) && (max === undefined || n <= max)) onChange(n);
+      const text = clampNumberInput(e.target.value, min, max);
+      setText(text);
+      const n = Number(text);
+      if (text && Number.isSafeInteger(n) && n >= min && n <= max) onChange(n);
     }} onBlur={() => setText(String(value))} /></label>;
 }
 export function EditorProfile({
@@ -208,6 +215,7 @@ export function EditorBoosters({
   const supported = supportsBoosters(build);
   const items = useIndex<ItemIndexEntry>(supported ? build : undefined, supported ? 'items' : undefined);
   if (!supported) return null;
+  const maxBoosterDays = Math.floor((MAX_ITEM_INTEGER - Math.floor(Date.now() / 1000)) / 86400);
   const itemIcon = (id: number) => items.rows?.find(item => item.id === `7-${id}`)?.icon ?? '';
   const names = ['Quester Booster', 'Fusion Hunter Booster', 'I.Z. Racer Booster'];
   const register = (slot: number, time: PlannerTimeLimit) => onChange({
@@ -236,7 +244,7 @@ export function EditorBoosters({
       const b = player.boosters.find(v => v.slot === slot);
       return <div className="player-editor-booster" key={slot}><Icon src={itemIcon([155, 153, 154][slot - 9])} size={40} /><strong>{names[slot - 9]}</strong>{b ? <><label>Expiration<select className="styled-select" value={typeof b.time === 'number' ? 'absolute' : 'relative'} onChange={e => register(slot, e.target.value === 'relative' ? {
               afterExportSeconds: 604800
-            } : Math.floor(Date.now() / 1000) + (typeof b.time === 'number' ? 604800 : b.time.afterExportSeconds))}><option value="relative">After export</option><option value="absolute">Date (UTC)</option></select></label>{typeof b.time === 'number' ? <EditorDateTime value={b.time} onChange={time => register(slot, time)} /> : <EditorNumber label="Days after export" value={b.time.afterExportSeconds / 86400} min={1} max={3650} onChange={days => register(slot, {
+            } : Math.floor(Date.now() / 1000) + (typeof b.time === 'number' ? 604800 : b.time.afterExportSeconds))}><option value="relative">After export</option><option value="absolute">Date (UTC)</option></select></label>{typeof b.time === 'number' ? <EditorDateTime value={b.time} onChange={time => register(slot, time)} /> : <EditorNumber label="Days after export" value={b.time.afterExportSeconds / 86400} min={1} max={maxBoosterDays} onChange={days => register(slot, {
             afterExportSeconds: days * 86400
           })} />}<PlannerTrashButton type="button" onClick={() => onChange({
             ...player,
@@ -391,21 +399,6 @@ export function EditorUnlocks({ player, data, build, onChange }: {
   </div></PlannerPanel>;
 }
 
-export function EditorSocial({
-  player,
-  players,
-  onChange
-}: {
-  player: EditorPlayer;
-  players: EditorPlayer[];
-  onChange: (p: EditorPlayer) => void;
-}) {
-  const [query, setQuery] = useState('');
-  return <PlannerPanel title="Friends and blocks"><input type="search" aria-label="Search characters for friends and blocks" placeholder="Search characters…" value={query} onChange={e => setQuery(e.target.value)} /><PlannerScroll label="Friends and blocks" className="player-editor-scroll">{players.filter(p => p.id !== player.id && (query ? playerName(p).toLowerCase().includes(query.toLowerCase()) : player.friends.includes(p.id) || player.blocks.includes(p.id))).map(p => <div className="player-editor-social" key={p.id}><span>{playerName(p)}</span>{(['friends', 'blocks'] as const).map(f => <label key={f}><input type="checkbox" checked={player[f].includes(p.id)} onChange={e => onChange({
-            ...player,
-            [f]: e.target.checked ? [...player[f], p.id] : player[f].filter(id => id !== p.id)
-          })} />{f === 'friends' ? 'Friend' : 'Blocked'}</label>)}</div>)}</PlannerScroll></PlannerPanel>;
-}
 export function EditorRecords({
   player,
   data,
@@ -415,47 +408,80 @@ export function EditorRecords({
   data: PlayerEditorData;
   onChange: (p: EditorPlayer) => void;
 }) {
-  const [code, setCode] = useState('');
-  return <><PlannerPanel title="Redeemed codes"><form className="player-editor-search" onSubmit={e => {
-        e.preventDefault();
-        if (code && !player.codes.includes(code)) {
-          onChange({
-            ...player,
-            codes: [...player.codes, code]
-          });
-          setCode('');
-        }
-      }}><input aria-label="Redeemed code" value={code} onChange={e => setCode(e.target.value)} /><PlannerButton disabled={!code || player.codes.includes(code)}>Add</PlannerButton></form><small className="muted">Changes redemption history only; rewards are unchanged.</small><PlannerScroll label="Redeemed codes" className="player-editor-list-scroll" contentClassName="player-editor-list">{player.codes.map(c => <div key={c}><code>{c}</code><PlannerTrashButton type="button" onClick={() => onChange({
-            ...player,
-            codes: player.codes.filter(v => v !== c)
-          })} label={`Remove code ${c}`} /></div>)}</PlannerScroll></PlannerPanel>
-    <PlannerPanel title="Racing history"><div className="table-scroll"><table className="location-table source-table"><thead><tr><th>Course</th><th>Score</th><th>Rings</th><th>Seconds</th><th>Date (UTC)</th><th /></tr></thead><tbody>{player.races.map(r => <tr key={r.key}>{(['course', 'score', 'rings', 'time', 'timestamp'] as const).map(f => <td key={f}>{f === 'course' ? <select className="styled-select" aria-label="Race course" value={r.course} onChange={e => onChange({
-                  ...player,
-                  races: player.races.map(v => v.key === r.key ? {
-                    ...v,
-                    course: Number(e.target.value)
-                  } : v)
-                })}>{!data.catalog.courses?.some(c => c.id === r.course) && <option value={r.course}>Imported ({r.course})</option>}{data.catalog.courses?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select> : <input aria-label={`Race ${f}`} type={f === 'timestamp' ? 'datetime-local' : 'number'} step={f === 'timestamp' ? 1 : 1} value={f === 'timestamp' ? dateInput(Number(r.timestamp)) : r[f]} onChange={e => {
-                  const value = f === 'timestamp' ? String(Date.parse(e.target.value + 'Z') / 1000) : f === 'time' ? e.target.value : Number(e.target.value);
-                  onChange({
-                    ...player,
-                    races: player.races.map(v => v.key === r.key ? {
-                      ...v,
-                      [f]: value
-                    } : v)
-                  });
-                }} />}</td>)}<td><PlannerTrashButton type="button" onClick={() => onChange({
-                  ...player,
-                  races: player.races.filter(v => v.key !== r.key)
-                })} label={`Remove race result ${r.course}`} /></td></tr>)}</tbody></table></div><PlannerButton type="button" onClick={() => onChange({
-        ...player,
-        races: [...player.races, {
-          key: `new:${crypto.randomUUID()}`,
-          course: data.catalog.courses?.[0]?.id ?? 1,
-          score: 0,
-          rings: 0,
-          time: '0',
-          timestamp: String(Math.floor(Date.now() / 1000))
-        }]
-      })}>Add result</PlannerButton></PlannerPanel></>;
+  const allRedeemed = data.codes.every(code => player.codes.includes(code.code));
+  return <><PlannerPanel title="Codes" tools={<PlannerButton type="button" disabled={allRedeemed} onClick={() => onChange({ ...player, codes: [...new Set([...player.codes, ...data.codes.map(code => code.code)])] })}>Redeem All</PlannerButton>}>
+    <small className="muted">Changes redemption history only; rewards are unchanged.</small>
+    {data.codes.length ? <PlannerScroll label="Codes" className="player-editor-scroll player-editor-codes" contentClassName="player-editor-unlock-list">{data.codes.map(code => <label key={code.id}>
+      <input type="checkbox" checked={player.codes.includes(code.code)} onChange={event => onChange({ ...player, codes: event.target.checked ? [...player.codes, code.code] : player.codes.filter(value => value !== code.code) })} />
+      <Icon src={code.icon} size={44} /><span><code>{code.code}</code></span>
+    </label>)}</PlannerScroll> : <p className="muted">No codes available.</p>}
+  </PlannerPanel>
+    <EditorRacingHistory player={player} data={data} onChange={onChange} /></>;
+}
+
+function racingTime(seconds: string): string {
+  if (!/^\d+$/.test(seconds)) return 'Unknown time';
+  const value = BigInt(seconds), hours = value / 3600n, minutes = value / 60n % 60n, remainder = value % 60n;
+  return [hours ? `${hours}h` : '', minutes ? `${minutes}m` : '', `${remainder}s`].filter(Boolean).join(' ');
+}
+function racingDate(timestamp: string): string {
+  const formatted = dateInput(Number(timestamp)).replace('T', ' ');
+  return formatted ? `${formatted} UTC` : 'Unknown date';
+}
+function EditorRacingHistory({ player, data, onChange }: { player: EditorPlayer; data: PlayerEditorData; onChange: (player: EditorPlayer) => void }) {
+  const courses = data.racingCourses.filter(course => course.inGame).sort((a, b) => a.id - b.id);
+  const orderedRaces = [...player.races].sort((a, b) => {
+    if (a.course !== b.course) return a.course - b.course;
+    const left = BigInt(a.timestamp), right = BigInt(b.timestamp);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  const [courseId, setCourseId] = useState(courses[0]?.id ?? 0);
+  const [pods, setPods] = useState(() => String(courses[0]?.podCount ?? 0)), [time, setTime] = useState(() => String(courses[0]?.timeLimitSeconds ?? 0));
+  const course = courses.find(candidate => candidate.id === courseId);
+  const podCount = Number(pods), seconds = Number(time);
+  const valid = Boolean(course && course.podCount > 0 && course.timeLimitSeconds > 0 && pods !== '' && time !== '' && Number.isSafeInteger(podCount) && podCount >= 0 && podCount <= course.podCount && Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= course.timeLimitSeconds);
+  const score = valid && course ? racingScore(course, podCount, seconds) : NaN;
+  const canAdd = valid && Number.isSafeInteger(score) && score >= 0 && score <= 2147483647;
+  const missingResults = courses.flatMap(course => {
+    const threshold = course.rankScores[0];
+    if (player.races.some(race => race.course === course.id && race.score >= threshold)) return [];
+    const seconds = latestRacingTimeForScore(course, course.podCount, threshold);
+    if (seconds === null) return [];
+    const score = racingScore(course, course.podCount, seconds);
+    if (!Number.isSafeInteger(score) || score < 0 || score > 2147483647) return [];
+    return [{ course: course.id, score, rings: course.podCount, time: String(seconds) }];
+  });
+  return <PlannerPanel title="Racing History" tools={<PlannerButton type="button" disabled={!missingResults.length} onClick={() => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    onChange({ ...player, races: [...player.races, ...missingResults.map(result => ({ ...result, key: `new:${crypto.randomUUID()}`, timestamp }))] });
+  }}>Fill All</PlannerButton>}>
+    <form className="player-editor-race-form" aria-label="Add racing result" onSubmit={event => {
+      event.preventDefault();
+      if (!canAdd || !course) return;
+      onChange({ ...player, races: [...player.races, { key: `new:${crypto.randomUUID()}`, course: course.id, score, rings: podCount, time: String(seconds), timestamp: String(Math.floor(Date.now() / 1000)) }] });
+    }}>
+      <label className="player-editor-race-zone">Infected Zone<select className="styled-select" aria-label="Racing Infected Zone" value={courseId} disabled={!courses.length} onChange={event => {
+        const selected = courses.find(course => course.id === Number(event.target.value));
+        if (!selected) return;
+        setCourseId(selected.id);
+        setPods(String(selected.podCount));
+        setTime(String(selected.timeLimitSeconds));
+      }}>
+        {!courses.length && <option value="0">No zones available</option>}
+        {courses.map(course => <option key={course.id} value={course.id}>{course.name}</option>)}
+      </select></label>
+      <label>Pods<input aria-label="Racing pods" type="number" min="0" max={course?.podCount ?? 0} step="1" required value={pods} onChange={event => setPods(clampNumberInput(event.target.value, 0, course?.podCount ?? 0))} /></label>
+      <label>Time (seconds)<input aria-label="Racing time in seconds" type="number" min="0" max={course?.timeLimitSeconds ?? 0} step="1" required value={time} onChange={event => setTime(clampNumberInput(event.target.value, 0, course?.timeLimitSeconds ?? 0))} /></label>
+      <PlannerButton type="submit" disabled={!canAdd}>Add Result</PlannerButton>
+    </form>
+    {player.races.length ? <PlannerScroll label="Racing History" className="player-editor-list-scroll" contentClassName="player-editor-list player-editor-race-list">{orderedRaces.map(race => {
+      const course = data.racingCourses.find(course => course.id === race.course);
+      const rank = course?.rankScores.findIndex(threshold => race.score >= threshold);
+      const stars = rank === undefined ? '—' : rank < 0 ? 0 : 5 - rank;
+      return <div key={race.key} className="player-editor-race">
+        <span><strong>{course?.name ?? `Infected Zone ${race.course}`}</strong><small className="player-editor-race-stats">{stars}★ / {race.score.toLocaleString()} score / {race.rings} pods / {racingTime(race.time)}</small><small className="player-editor-race-date">{racingDate(race.timestamp)}</small></span>
+        <PlannerTrashButton type="button" label={`Remove race result ${race.course}`} onClick={() => onChange({ ...player, races: player.races.filter(value => value.key !== race.key) })} />
+      </div>;
+    })}</PlannerScroll> : <p className="muted">No racing results.</p>}
+  </PlannerPanel>;
 }

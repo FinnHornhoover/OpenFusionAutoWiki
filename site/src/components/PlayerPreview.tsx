@@ -79,7 +79,7 @@ export default function PlayerPreview({ build, name, appearance }: { build: stri
     return outfit && base && source?.appearance ? applyPlayerAppearance(outfit, base, source.appearance, JSON.parse(look), build) : null;
   }, [outfit, source, gender, look, build]);
   return <div className="model-preview player-editor-preview" role="region" aria-label="Character preview">
-    {variant && source ? <Suspense fallback={<p role="status">Loading viewer…</p>}><ModelCanvas variant={variant} baseUrl={source.meta.baseUrl} showControls={false} preserveView /></Suspense> : !error && <p role="status">Loading character preview…</p>}
+    {variant && source ? <Suspense fallback={<p role="status">Loading viewer…</p>}><ModelCanvas variant={variant} baseUrl={source.meta.baseUrl} showControls={false} frameAction={false} preserveView /></Suspense> : !error && <p role="status">Loading character preview…</p>}
     {error && <p role="alert">{error} <PlannerButton type="button" onClick={() => setAttempt(v => v + 1)}>Retry preview</PlannerButton></p>}
   </div>;
 }

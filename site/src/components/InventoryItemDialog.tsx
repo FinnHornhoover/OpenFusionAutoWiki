@@ -64,7 +64,7 @@ function ItemFields({ choice, build, items, onSave, onCancel }: Pick<Props, 'bui
     if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(date) || !Number.isFinite(timeLimit) || localDate(timeLimit) !== date) {
       throw new Error('Enter a valid date and time as YYYY-MM-DD HH:mm:ss.');
     }
-    if (!itemInteger(timeLimit) || timeLimit <= 0) throw new Error('Choose an expiration date between 1970 and 19 January 2038.');
+    if (!itemInteger(timeLimit) || timeLimit <= 0) throw new Error('Choose an expiration date after 1970-01-01 00:00:00 UTC and on or before 2038-01-19 03:14:07 UTC.');
     return timeLimit;
   };
   let previewTime: PlannerTimeLimit | undefined;

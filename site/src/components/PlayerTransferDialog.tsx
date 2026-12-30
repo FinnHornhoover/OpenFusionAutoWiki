@@ -46,7 +46,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
     } catch (e) { if (alive.current && generation.current === current) { database.close(); client.current = null; setError(e instanceof Error ? e.message : 'Could not open database.'); } return false; }
     finally { if (alive.current && generation.current === current) setLoading(false); }
   };
-  const prepared = exports.map(m => ({ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], snapshot!, data) }));
+  const prepared = exports.map(m => ({ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], data) }));
   const warnings = prepared.flatMap(p => p.warnings.map(w => `${p.name}: ${w}`));
   const count = mode === 'export' ? exports.length : selected.length;
   const ready = !busy && !loading && (format === 'csv' ? mode === 'export' || Boolean(file) : Boolean(snapshot && count));

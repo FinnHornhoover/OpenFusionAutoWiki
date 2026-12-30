@@ -5,7 +5,7 @@ import PlayerPreview from '../components/PlayerPreview';
 import { applyPlayerProfileRules, TAROS_CAP } from '../data/playerProfileRules';
 import PlayerTransferDialog from '../components/PlayerTransferDialog';
 import { PlannerButton, PlannerHistoryControls, PlannerTransferControls } from '../components/PlannerUi';
-import { EditorAppearance, EditorBoosters, EditorMissions, EditorNanos, EditorPosition, EditorProfile, EditorRecords, EditorSocial, EditorUnlocks } from '../components/PlayerEditorControls';
+import { EditorAppearance, EditorBoosters, EditorMissions, EditorNanos, EditorPosition, EditorProfile, EditorRecords, EditorUnlocks } from '../components/PlayerEditorControls';
 import { addRosterCharacter, deleteRosterCharacter, mergeRosterNames, readCharacterRoster, renameRosterCharacter, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
 import { ignKey } from '../data/inventoryCharacters';
 import { applyNanoLevelRules, completeNanoRewards, type EditorPlayer } from '../data/playerEditor';
@@ -64,7 +64,6 @@ function Editor({ build }: { build: string }) {
   const activeName = roster.characters.find(c => c.id === workspace.selected);
   const document = workspace.players[workspace.selected];
   const active = document && activeName ? workspacePlayer(setPortableName(document, activeName.name), names.findIndex(n => ignKey(n) === ignKey(activeName.name)) + 1, names) : null;
-  const socialPlayers = names.map((name, index) => ({ id: index + 1, profile: { FirstName: name, LastName: '' } } as EditorPlayer));
   const change = (input: EditorPlayer) => {
     if (!active || !data || !activeName) return;
     let next = applyPlayerProfileRules(input, stats.rows ?? []);
@@ -116,7 +115,7 @@ function Editor({ build }: { build: string }) {
     {error && <p role="alert" className="player-editor-error">{error}</p>}{storageError && <p role="alert">Autosave unavailable.</p>}
     {!data && <p role="status">Loading player data… <PlannerButton type="button" onClick={() => setAttempt(n => n + 1)}>Retry</PlannerButton></p>}
     {notice && <details className="planner-panel player-editor-summary"><summary>Transfer summary</summary><pre>{notice}</pre></details>}
-    {active && data && <div className="player-editor-grid" id="player-editor-sections" key={workspace.selected}><PlayerPreview build={build} name={activeName!.name} appearance={active.appearance} /><EditorAppearance player={active} build={build} data={data} onChange={change} /><EditorProfile build={build} fmCap={stats.rows?.find(r => r.level === Number(active.profile.Level))?.fmLimit ?? TAROS_CAP} player={active} onChange={change} /><EditorPosition player={active} data={data} onChange={change} /><EditorBoosters player={active} build={build} onChange={change} /><EditorNanos player={active} data={data} onChange={change} /><EditorMissions player={active} data={data} onChange={change} /><EditorUnlocks player={active} data={data} build={build} onChange={change} /><EditorSocial player={active} players={socialPlayers} onChange={change} /><EditorRecords player={active} data={data} onChange={change} /></div>}
+    {active && data && <div className="player-editor-grid" id="player-editor-sections" key={workspace.selected}><PlayerPreview build={build} name={activeName!.name} appearance={active.appearance} /><EditorAppearance player={active} build={build} data={data} onChange={change} /><EditorProfile build={build} fmCap={stats.rows?.find(r => r.level === Number(active.profile.Level))?.fmLimit ?? TAROS_CAP} player={active} onChange={change} /><EditorPosition player={active} data={data} onChange={change} /><EditorBoosters player={active} build={build} onChange={change} /><EditorNanos player={active} data={data} onChange={change} /><EditorMissions player={active} data={data} onChange={change} /><EditorUnlocks player={active} data={data} build={build} onChange={change} /><EditorRecords player={active} data={data} onChange={change} /></div>}
     {transfer && data && <PlayerTransferDialog {...transfer} build={build} data={data} characters={roster.characters.filter(c => workspace.players[c.id]).map(c => ({ ...c, player: setPortableName(workspace.players[c.id], c.name) }))} onImport={imported} onCancel={() => setTransfer(null)} />}
   </section>;
 }

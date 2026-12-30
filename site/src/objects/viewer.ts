@@ -38,6 +38,8 @@ export interface PlaybackState {
 }
 
 interface ViewerOptions {
+  /** Reserve camera space for projectiles and use an angled action view. */
+  frameAction?: boolean;
   audioFile?: string;
   paused?: boolean;
   view?: ViewState;
@@ -184,7 +186,7 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
     const equipped = models.find((model) => model.url === new URL(`${baseUrl}/${variant.parts?.find((part) => part.slot === 'weapon')?.model}`, location.href).href);
     if (variant.weaponShots?.length) {
       const destination = actor.gltf.scene.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, actorHeight * 0.5, viewDistance));
-      bounds.expandByPoint(destination);
+      if (options.frameAction !== false) bounds.expandByPoint(destination);
       let fallback: THREE.Object3D | undefined;
       const findMount = (name: string): THREE.Object3D | undefined => {
         for (const model of [...models].reverse()) {
@@ -234,7 +236,7 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
     const reset = (): void => {
       lastFit = fitDistance();
       controls.target.copy(center);
-      camera.position.set(center.x + (weapon || variant.vehicleEffects?.length ? lastFit * 0.55 : 0), center.y + radius * 0.08, center.z + lastFit);
+      camera.position.set(center.x + (options.frameAction !== false && (weapon || variant.vehicleEffects?.length) ? lastFit * 0.55 : 0), center.y + radius * 0.08, center.z + lastFit);
       camera.near = radius / 1000;
       camera.far = radius * 100;
       camera.updateProjectionMatrix();

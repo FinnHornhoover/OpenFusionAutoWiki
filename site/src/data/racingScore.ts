@@ -38,3 +38,15 @@ export function racingScore(
     ? Math.min(rawScore, coefficients.maxScore)
     : rawScore;
 }
+
+/** Latest whole-second finish that still reaches the requested capped score. */
+export function latestRacingTimeForScore(coefficients: RacingScoreCoefficients, pods: number, minimumScore: number): number | null {
+  if (!Number.isFinite(minimumScore) || coefficients.podCount <= 0 || !Number.isSafeInteger(coefficients.timeLimitSeconds) || coefficients.timeLimitSeconds <= 0 || coefficients.timeFactor < 0 || racingScore(coefficients, pods, 0) < minimumScore) return null;
+  let low = 0, high = coefficients.timeLimitSeconds;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (racingScore(coefficients, pods, middle) >= minimumScore) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
