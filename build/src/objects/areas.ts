@@ -21,7 +21,7 @@ interface SceneGraph {
   animations: number[];
   settings: [number, number, Record<string, unknown>][];
 }
-interface Tile { file: string; terrain?: string; missing: string[]; stats: SceneDocument['stats'] }
+export interface Tile { file: string; terrain?: string; missing: string[]; stats: SceneDocument['stats'] }
 
 export class AreaCompiler {
   private scenes = new Map<string, SceneEntry>();
@@ -39,6 +39,19 @@ export class AreaCompiler {
     this.materials = pack.msgpack('metadata/materials.msgpack');
     this.clips = new SceneClips(pack);
     this.particles = new ParticleCatalog(pack, this.materials);
+  }
+
+  static bounds(slug: string): number[][] {
+    const areas = JSON.parse(readFileSync(join(DATA_OUT, slug, 'areas/0.json'), 'utf8')) as Record<string, Area>;
+    return Object.values(areas).map((area) => [area.x, area.y, area.width, area.height]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }
+
+  async snapshot(): Promise<[string, Tile][]> {
+    return Promise.all([...this.tiles].map(async ([id, tile]) => [id, await tile] as [string, Tile]));
+  }
+
+  restore(tiles: [string, Tile][]): void {
+    this.tiles = new Map(tiles.map(([id, tile]) => [id, Promise.resolve(tile)]));
   }
 
   async build(slug: string): Promise<number> {

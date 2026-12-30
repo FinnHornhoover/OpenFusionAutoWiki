@@ -15,6 +15,7 @@ export interface ReleaseAsset {
   name: string;
   size: number;
   url: string; // browser_download_url
+  digest?: string;
 }
 
 export interface Release {
@@ -52,12 +53,12 @@ export async function fetchRelease(repository = GH_REPO, pinned = process.env.FF
   const body = (await res.json()) as {
     tag_name: string;
     name: string;
-    assets: Array<{ name: string; size: number; browser_download_url: string }>;
+    assets: Array<{ name: string; size: number; browser_download_url: string; digest?: string }>;
   };
 
   const assets: ReleaseAsset[] = body.assets
-    .filter((a) => a.name.toLowerCase().endsWith('.zip'))
-    .map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url }));
+    .filter((a) => a.name.toLowerCase().endsWith('.zip') || (repository === 'FFObjectPacks' && a.name === 'sources.json'))
+    .map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url, digest: a.digest?.replace(/^sha256:/, '') }));
 
   return { tagName: body.tag_name, name: body.name, assets };
 }

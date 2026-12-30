@@ -11,6 +11,7 @@
     "build:data": "npm run build -w build && node build/dist/index.js",
     "build:site": "npm run build -w site",
     "build:all": "npm run build:data && npm run build:site",
+    "rebuild:local": "bash scripts/rebuild-local.sh",
     "dev": "npm run dev -w site",
     "preview": "npm run preview -w site",
     "clean": "rm -rf site/dist site/public/data site/public/icons site/public/builds.json build/dist",

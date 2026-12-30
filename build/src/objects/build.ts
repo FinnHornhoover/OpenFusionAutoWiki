@@ -7,7 +7,10 @@ import type { Gender, ModelPreview, OutfitCatalog, PreviewMeta, PreviewType, Pre
 import { chunkOf, writeChunks } from '../chunk.js';
 import { downloadAll, downloadOne, fetchRelease, type DownloadedAsset, type Release } from '../download.js';
 import { slugForZip } from '../manifest.js';
-import { CACHE_DIR, DATA_OUT, FFINFO_CACHE } from '../paths.js';
+import { DATA_OUT, FFINFO_CACHE } from '../paths.js';
+import { OBJECTS_CACHE, POOL_DIR, UPLOAD_INDEX } from './paths.js';
+import { PreviewCache } from './cache.js';
+import { objectCatalog, objectAsset } from './catalog.js';
 import { log } from '../log.js';
 import { Pack } from './pack.js';
 import { AssetPool } from './pool.js';
@@ -18,10 +21,6 @@ import { WeaponEffects } from './weapon-effects.js';
 import { AreaCompiler } from './areas.js';
 import { AudioCompiler } from './audio.js';
 import { sharePreviews } from './share.js';
-
-export const OBJECTS_CACHE = join(CACHE_DIR, 'objects');
-export const POOL_DIR = join(OBJECTS_CACHE, 'pool');
-export const UPLOAD_INDEX = join(OBJECTS_CACHE, 'upload.json');
 
 function keyOf(type: PreviewType, row: ModelPreview): number {
   if (type === 'item-sets') return 0;
@@ -66,10 +65,12 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
   if (!/^https:\/\//.test(baseUrl) && baseUrl !== '/objects') throw new Error('FFWIKI_OBJECTS_URL must be HTTPS or /objects for local previews');
 
   const selected = process.env.FFWIKI_BUILDS?.split(',').map((s) => s.trim()).filter(Boolean);
-  const objects = local ? undefined : await fetchRelease('FFObjectPacks', release.tagName);
+  const objects = local ? undefined : await objectCatalog(release.tagName);
   const packDirectory = join(OBJECTS_CACHE, release.tagName);
   mkdirSync(packDirectory, { recursive: true });
-  const pool = new AssetPool(POOL_DIR);
+  const allAssets = new AssetPool(POOL_DIR);
+  const cache = new PreviewCache(baseUrl);
+  await cache.initialize();
   const completed = new Set<string>();
   const groups = new Map<string, DownloadedAsset[]>();
   for (const info of downloaded) {
@@ -81,27 +82,38 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
 
   for (const [source, builds] of groups) {
     const canonical = downloaded.find((d) => slugForZip(d.asset.name) === source);
-    let location: string;
-    if (local) {
-      location = join(resolve(local), source);
-      if (!existsSync(location)) { log.warn(`${source}: no local object pack; skipped`); continue; }
-    } else {
-      const asset = objects!.assets.find((a) => slugForZip(a.name) === source);
-      if (!asset) throw new Error(`${release.tagName}: missing object pack for ${source}`);
-      location = (await downloadOne(asset, packDirectory)).path;
-    }
-
-    const pack = new Pack(location);
-    const areaCompiler = new AreaCompiler(pack, pool);
-    const weaponEffects = new WeaponEffects(pack, pool);
     const revision = Number(/_r(\d+)/.exec(canonical?.asset.name ?? builds[0].asset.name)?.[1]);
-    if (pack.manifest.build !== source || (!local && pack.manifest.revision !== revision)) {
-      throw new Error(`${source}: ObjectPacks build/revision does not match FFInfoPacks`);
-    }
+    const record = objects?.index?.builds[source];
+    if (record?.url && record.revision !== revision) throw new Error(`${source}: ObjectPacks catalog revision does not match FFInfoPacks`);
+    const asset = objects && objectAsset(objects.release, record, source);
+    const identity = JSON.stringify([objects?.index?.format_version, record?.fingerprint ?? asset?.digest ?? asset?.url]);
+    const pool = new AssetPool(POOL_DIR);
+    let loaded: { pack: Pack; weapons: WeaponEffects; location: string } | undefined;
+
     for (const info of builds) {
       const slug = slugForZip(info.asset.name);
-      log.step(`${slug}: building 3D preview recipes`);
       const zip = new AdmZip(info.path);
+      const key = cache.key(slug, identity, zip);
+      const restored = !local && cache.restore(slug, key, release.tagName);
+      if (restored) {
+        for (const row of restored) allAssets.entries.set(row.key, row);
+        completed.add(slug);
+        continue;
+      }
+
+      if (!loaded) {
+        const location = local ? join(resolve(local), source) : (await downloadOne(asset!, packDirectory)).path;
+        if (!existsSync(location)) { log.warn(`${source}: no local object pack; skipped`); break; }
+        const pack = new Pack(location);
+        if (pack.manifest.build !== source || (!local && (record?.url
+          ? pack.manifest.format_version !== objects!.index!.format_version || pack.manifest.source_fingerprint !== record.fingerprint
+          : pack.manifest.revision !== revision))) {
+          throw new Error(`${source}: ObjectPacks identity does not match its catalog or FFInfoPacks`);
+        }
+        loaded = { pack, weapons: new WeaponEffects(pack, pool), location };
+      }
+      const { pack, weapons: weaponEffects } = loaded;
+      log.step(`${slug}: compiling 3D previews (cache miss)`);
       const xdtEntry = zip.getEntries().find((e) => /(^|\/)xdt.json$/.test(e.entryName));
       if (!xdtEntry) throw new Error(`${slug}: missing xdt.json`);
       const xdt = JSON.parse(xdtEntry.getData().toString('utf8')) as Xdt;
@@ -200,23 +212,35 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
         types.push(type);
         await writeChunks(slug, `previews/${type}`, entities[type], (row) => ({ url: row.id, chunk: keyOf(type, row) }));
       }
+      const areaPool = new AssetPool(POOL_DIR);
+      const areaCompiler = new AreaCompiler(pack, areaPool);
+      const areaKey = cache.terrainKey(identity, AreaCompiler.bounds(slug));
+      const terrain = !local && cache.restoreTerrain(slug, areaKey);
+      if (terrain) {
+        areaCompiler.restore(terrain.tiles);
+        for (const row of terrain.assets) areaPool.entries.set(row.key, row);
+      }
       const areaCount = await areaCompiler.build(slug);
+      if (!local && !terrain) cache.saveTerrain(slug, areaKey, await areaCompiler.snapshot(), [...areaPool.entries.values()]);
       buildPopulation(slug, zip, xdt, recipes, pack, stage);
       const meta: PreviewMeta = { baseUrl: `${baseUrl}/v4`, types, release: release.tagName, format: pack.manifest.format_version, audio: audio.save(), areas: areaCount > 0 };
       writeFileSync(join(directory, 'meta.json'), JSON.stringify(meta));
       writeFileSync(join(directory, 'coverage.json'), JSON.stringify({ counts: Object.fromEntries(types.map((type) => [type, entities[type].length])), unresolved: [...recipes.missing].sort(), audio: [...audio.missing].sort() }));
+      const assets = new Map([...pool.entries, ...areaPool.entries]);
+      if (!local) cache.save(slug, key, [...assets.values()]);
+      for (const row of assets.values()) allAssets.entries.set(row.key, row);
       completed.add(slug);
       log.done(`${slug}: ${types.map((t) => `${t}=${entities[t].length}`).join(' ')}; unresolved aliases=${recipes.missing.size}`);
     }
     // Keep only one ObjectPacks ZIP on the runner at a time. Fixed variants
     // share the loaded pack but derive recipes from their own table data.
-    if (!local) rmSync(location);
+    if (!local && loaded) rmSync(loaded.location);
   }
 
   sharePreviews(DATA_OUT, completed);
-  pool.save(UPLOAD_INDEX);
-  const bytes = [...pool.entries.values()].reduce((sum, row) => sum + row.bytes, 0);
-  log.done(`3D assets: ${pool.entries.size.toLocaleString()} unique files, ${(bytes / 1e9).toFixed(3)} GB, ${completed.size} builds`);
+  allAssets.save(UPLOAD_INDEX);
+  const bytes = [...allAssets.entries.values()].reduce((sum, row) => sum + row.bytes, 0);
+  log.done(`3D assets: ${allAssets.entries.size.toLocaleString()} unique files, ${(bytes / 1e9).toFixed(3)} GB, ${completed.size} builds`);
 }
 
 async function main(): Promise<void> {

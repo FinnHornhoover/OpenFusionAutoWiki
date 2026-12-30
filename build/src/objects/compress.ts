@@ -4,13 +4,12 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { OBJECTS_CACHE, POOL_DIR, UPLOAD_INDEX } from './build.js';
+import { OBJECTS_CACHE, POOL_DIR, UPLOAD_INDEX, PUBLICATION_INDEX } from './paths.js';
 import type { PoolEntry } from './pool.js';
 import { log } from '../log.js';
 
 const encode = promisify(gzip);
 const GZIP_DIR = join(OBJECTS_CACHE, 'gzip-v1');
-export const PUBLICATION_INDEX = join(OBJECTS_CACHE, 'publication.json');
 
 export interface UploadEntry extends PoolEntry {
   path: string;
@@ -18,8 +17,16 @@ export interface UploadEntry extends PoolEntry {
   contentEncoding?: 'gzip';
 }
 
+const eligible = (row: PoolEntry): boolean => row.bytes >= 1024 && /\.(glb|bin|json)$/.test(row.key);
+
+export function publishedEntry(row: PoolEntry, bytes: number | undefined): Omit<UploadEntry, 'path'> | undefined {
+  if (bytes === row.bytes || bytes !== undefined && bytes > 0 && bytes < row.bytes && eligible(row)) {
+    return { ...row, bytes, sourceBytes: row.bytes, ...(bytes < row.bytes ? { contentEncoding: 'gzip' as const } : {}) };
+  }
+  return undefined;
+}
+
 export async function prepareUploads(entries: PoolEntry[], pool = POOL_DIR, cache = GZIP_DIR): Promise<UploadEntry[]> {
-  const eligible = (row: PoolEntry): boolean => row.bytes >= 1024 && /\.(glb|bin|json)$/.test(row.key);
   const directories = new Set(entries.filter(eligible).map((row) => dirname(join(cache, `${row.key}.gz`))));
   await Promise.all([...directories].map((directory) => mkdir(directory, { recursive: true })));
 
@@ -63,9 +70,19 @@ export async function prepareUploads(entries: PoolEntry[], pool = POOL_DIR, cach
   } finally { clearInterval(timer); }
 }
 
-export async function preparePublication(): Promise<UploadEntry[]> {
+export async function preparePublication(inventory?: ReadonlyMap<string, number>): Promise<UploadEntry[]> {
   const entries = JSON.parse(readFileSync(UPLOAD_INDEX, 'utf8')) as PoolEntry[];
-  const output = await prepareUploads(entries);
+  const reused = new Map(entries.flatMap((row) => {
+    const entry = publishedEntry(row, inventory?.get(row.key));
+    return entry ? [[row.key, entry] as const] : [];
+  }));
+  const pending = entries.filter((row) => !reused.has(row.key));
+  const output = pending.length ? await prepareUploads(pending) : [];
+  if (pending.length < entries.length) log.info(`Publication: reused encoding for ${(entries.length - pending.length).toLocaleString()} existing assets`);
+  for (const row of entries) {
+    const published = reused.get(row.key);
+    if (published) output.push({ ...published, path: published.contentEncoding === 'gzip' ? join(GZIP_DIR, `${row.key}.gz`) : join(POOL_DIR, row.key) });
+  }
   await writeFile(PUBLICATION_INDEX, JSON.stringify(output));
   return output;
 }

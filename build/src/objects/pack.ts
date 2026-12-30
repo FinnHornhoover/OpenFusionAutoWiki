@@ -71,7 +71,7 @@ export class Pack {
   private resourceCache?: Resources;
   private assetSources: string[] = [];
   private prefabIndex?: Record<string, Prefab>;
-  readonly manifest: { format_version: number; build: string; revision: number };
+  readonly manifest: { format_version: number; build: string; revision: number; source_fingerprint?: string };
 
   constructor(private location: string) {
     if (statSync(location).isFile()) {

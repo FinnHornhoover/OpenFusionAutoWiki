@@ -18,6 +18,9 @@ exists at the repository root or `GOOGLE_SERVICE_ACCOUNT_JSON` contains the
 service-account JSON (or a path to it). Missing credentials leave prices absent
 without failing the rest of the build.
 
+Run `npm run rebuild:local` to clear InfoPacks, icon and ObjectPacks caches,
+regenerate all data and local 3D assets, and start the dev server.
+
 For the prose editor, open `http://localhost:5173/beta-20100104/npcs/buttercup`
 and click the pencil, then **Login**. On the loopback Vite dev server this signs
 you in as `@local-editor`. Saves and uploads live in memory until Vite restarts.
@@ -166,16 +169,22 @@ After feature completion, enable production previews:
    `CLOUDFLARE_ACCOUNT_ID` supplies the account.
 
 The workflow uses the matching FFObjectPacks release tag and validates format and
-revision. Identical fixed-build preview folders share the non-fixed data; differing
+catalog revision. Identical fixed-build preview folders share the non-fixed data; differing
 folders and outfit catalogs remain separate. The site passes size/file-count checks
 before R2 publication. Uploads use 48 workers (override with the repository variable
 `R2_UPLOAD_CONCURRENCY`), skip existing assets, and retain older deployment assets.
 `npm run upload:objects` runs publication alone.
 
-The deploy workflow caches the generated preview JSON and publication manifest
-after publishing to R2. A matching cache skips preview generation and gzip
-preparation once the workflow verifies the assets in R2. A cache miss or missing
-asset runs the full 3D build and publication.
+Compiled previews and terrain are cached per build in `.cache/objects/compiled-v2`.
+Actions restores the latest snapshot; per-build fingerprints decide what to reuse.
+After publishing assets, Actions saves a replacement and removes older preview
+snapshots for that branch. Each build retains one current preview and terrain cache.
+R2 stores browser assets only; missing assets rebuild affected caches. Local builds
+reuse the same disk cache. The first run populates it.
+
+Set `FFWIKI_REBUILD_PREVIEWS=true` to force compilation. Local `/objects` builds
+reuse previews only when their asset files exist locally. ObjectPacks catalogs
+can reference ZIPs in older releases; ZIP-only releases remain supported.
 
 Publication gzip-compresses GLB/BIN/JSON files when smaller and sets `Content-Encoding`.
 URLs and decoded bytes stay the same. Cached copies live in `.cache/objects/gzip-v1`;
