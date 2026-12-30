@@ -1,3 +1,4 @@
+import { requireCharacterName } from './characterName';
 import { csvRows, emptyPlan, importPlanCsv, planCsv, restorePlan, type PlannerCharacter, type PlannerContainer, type PlannerState } from './inventoryPlanner';
 
 export interface ImportedPlannerCharacter { name?: string; plan: PlannerState }
@@ -6,7 +7,7 @@ export const ignKey = (name: string): string => normalizeIgn(name).toLowerCase()
 
 /** The active character's live slots are authoritative; inactive slots remain untouched. */
 export function plannerCharacters(state: PlannerState): PlannerCharacter[] {
-  const characters = state.characters?.length ? state.characters : [{ id: 'character-1', name: 'Character 1', slots: state.slots, slotMetadata: state.slotMetadata }];
+  const characters = state.characters?.length ? state.characters : [{ id: 'character-1', name: 'Avatar 1', slots: state.slots, slotMetadata: state.slotMetadata }];
   const active = state.activeCharacterId ?? characters[0].id;
   return characters.map(character => character.id === active ? { ...character, slots: state.slots, slotMetadata: state.slotMetadata } : character);
 }
@@ -17,7 +18,7 @@ function withCharacters(state: PlannerState, characters: PlannerCharacter[], act
 }
 
 function nextNumber(state: PlannerState): number {
-  return Math.max(state.nextCharacterNumber ?? 1, ...plannerCharacters(state).map(character => Number(/^Character (\d+)$/.exec(character.name)?.[1] ?? 0) + 1));
+  return Math.max(state.nextCharacterNumber ?? 1, ...plannerCharacters(state).map(character => Number(/^Avatar (\d+)$/.exec(character.name)?.[1] ?? 0) + 1));
 }
 
 export function restorePlannerCharacters(value: unknown, containers: PlannerContainer[], items: ReadonlyMap<string, unknown>, build: string): PlannerState {
@@ -47,13 +48,12 @@ export function selectPlannerCharacter(state: PlannerState, id: string): Planner
 
 export function addPlannerCharacter(state: PlannerState, containers: PlannerContainer[]): PlannerState {
   const number = nextNumber(state), plan = emptyPlan(containers);
-  const character: PlannerCharacter = { id: crypto.randomUUID(), name: `Character ${number}`, slots: plan.slots };
+  const character: PlannerCharacter = { id: crypto.randomUUID(), name: `Avatar ${number}`, slots: plan.slots };
   return { ...withCharacters(state, [...plannerCharacters(state), character], character.id), nextCharacterNumber: number + 1 };
 }
 
 export function renamePlannerCharacter(state: PlannerState, id: string, input: string): PlannerState {
-  const name = normalizeIgn(input), characters = plannerCharacters(state);
-  if (!name) throw new Error('IGN cannot be empty.');
+  const name = requireCharacterName(input), characters = plannerCharacters(state);
   if (characters.some(character => character.id !== id && ignKey(character.name) === ignKey(name))) throw new Error('Another character already uses this IGN.');
   return withCharacters(state, characters.map(character => character.id === id ? { ...character, name } : character), state.activeCharacterId ?? characters[0].id);
 }
@@ -64,7 +64,7 @@ export function deletePlannerCharacter(state: PlannerState, id: string): Planner
   if (index < 0) return state;
   const remaining = characters.filter(character => character.id !== id);
   if (!remaining.length) {
-    const character: PlannerCharacter = { id: crypto.randomUUID(), name: 'Character 1',
+    const character: PlannerCharacter = { id: crypto.randomUUID(), name: 'Avatar 1',
       slots: Object.fromEntries(Object.entries(state.slots).map(([area, slots]) => [area, slots.map(() => null)])) };
     return { ...withCharacters(state, [character], character.id), nextCharacterNumber: 2 };
   }

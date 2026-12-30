@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PlannerCharacterControls, PlannerIconButton, PlannerTrashButton } from './PlannerUi';
+import { characterName } from '../data/characterName';
 import type { PlannerCharacter } from '../data/inventoryPlanner';
 
 interface Props {
@@ -38,7 +39,8 @@ function DeleteCharacterDialog({ character, description, opener, onCancel, onCon
 function RenameCharacterDialog({ character, opener, onCancel, onRename }: {
   character: Pick<PlannerCharacter, 'id' | 'name'>; opener: HTMLElement; onCancel: () => void; onRename: Props['onRename'];
 }) {
-  const [name, setName] = useState(character.name), [error, setError] = useState('');
+  const [first, ...last] = character.name.split(' ');
+  const [firstName, setFirstName] = useState(first), [lastName, setLastName] = useState(last.join(' ')), [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null), input = useRef<HTMLInputElement>(null), title = useId(), errorId = useId();
   useLayoutEffect(() => {
     const modal = dialog.current!; modal.showModal(); input.current?.focus({ preventScroll: true }); input.current?.select();
@@ -48,14 +50,18 @@ function RenameCharacterDialog({ character, opener, onCancel, onRename }: {
     onCancel={event => { event.preventDefault(); onCancel(); }} onKeyDown={event => event.stopPropagation()}>
     <form onSubmit={event => {
       event.preventDefault();
-      try { onRename(character.id, name); onCancel(); }
+      try { onRename(character.id, characterName(firstName, lastName)); onCancel(); }
       catch (error) { setError(error instanceof Error ? error.message : 'Could not change IGN.'); }
     }}>
       <h2 id={title}>Edit character name</h2>
-      <label>IGN<input ref={input} aria-label="Character IGN" value={name} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
-        onChange={event => { setName(event.target.value); setError(''); }} /></label>
+      <div className="planner-fields">
+        <label>First name<input ref={input} aria-label="Character first name" required maxLength={8} autoComplete="off" value={firstName} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+          onChange={event => { setFirstName(event.target.value); setError(''); }} /></label>
+        <label>Last name<input aria-label="Character last name" required maxLength={16} autoComplete="off" value={lastName} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+          onChange={event => { setLastName(event.target.value); setError(''); }} /></label>
+      </div>
       {error && <p id={errorId} role="alert">{error}</p>}
-      <div className="planner-sort-actions"><button type="button" onClick={onCancel}>Cancel</button><button type="submit">Save</button></div>
+      <div className="planner-sort-actions"><button type="button" onClick={onCancel}>Cancel</button><button type="submit" disabled={!firstName.trim() || !lastName.trim()}>Save</button></div>
     </form>
   </dialog>, document.body);
 }

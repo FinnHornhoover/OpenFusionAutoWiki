@@ -92,7 +92,7 @@ function validatePlayer(p: EditorPlayer, original: EditorPlayer | undefined, cat
   for (const [field, limit] of [['FirstName', 8], ['LastName', 16]] as const) {
     if (original && p.profile[field] === original.profile[field]) continue;
     const text = p.profile[field];
-    if (typeof text !== 'string' || field === 'FirstName' && !text.trim() || text !== text.trim() || text.length > limit || /[\x00-\x1f]/.test(text)) throw new Error(`${field === 'FirstName' ? 'First' : 'Last'} name must contain 1–${limit} UTF-16 characters.`);
+    if (typeof text !== 'string' || !text.trim() || text !== text.trim() || text.length > limit || /[\x00-\x1f]/.test(text)) throw new Error(`${field === 'FirstName' ? 'First' : 'Last'} name must contain 1–${limit} UTF-16 characters.`);
   }
   const limits: Record<string, [number, number]> = {
     Level: [1, 36],

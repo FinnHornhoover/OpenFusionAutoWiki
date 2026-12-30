@@ -217,7 +217,7 @@ export function EditorBoosters({
   if (!supported) return null;
   const maxBoosterDays = Math.floor((MAX_ITEM_INTEGER - Math.floor(Date.now() / 1000)) / 86400);
   const itemIcon = (id: number) => items.rows?.find(item => item.id === `7-${id}`)?.icon ?? '';
-  const names = ['Quester Booster', 'Fusion Hunter Booster', 'I.Z. Racer Booster'];
+  const names = ['Quester Booster', 'Fusion Hunter Booster', 'Infected Zone Racer Booster'];
   const register = (slot: number, time: PlannerTimeLimit) => onChange({
     ...player,
     boosters: [...player.boosters.filter(b => b.slot !== slot), {

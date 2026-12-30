@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { requireCharacterName } from './characterName';
 import { ignKey, normalizeIgn } from './inventoryCharacters';
 
 export interface CharacterName { id: string; name: string }
@@ -13,8 +14,8 @@ export function readCharacterRoster(build: string): CharacterRoster {
   } catch { /* Memory remains usable without browser storage. */ }
   const characters: CharacterName[] = [];
   for (const c of Array.isArray(saved?.characters) ? saved.characters : []) if (c && typeof c.id === 'string' && c.id && typeof c.name === 'string' && normalizeIgn(c.name) && !characters.some(v => v.id === c.id || ignKey(v.name) === ignKey(c.name))) characters.push({ id: c.id, name: normalizeIgn(c.name) });
-  if (!characters.length) characters.push({ id: 'character-1', name: 'Character 1' });
-  const result = { characters, nextCharacterNumber: Math.max(Number.isSafeInteger(saved?.nextCharacterNumber) && saved!.nextCharacterNumber! > 0 ? saved!.nextCharacterNumber! : 1, ...characters.map(c => Number(/^Character (\d+)$/.exec(c.name)?.[1] ?? 0) + 1)) };
+  if (!characters.length) characters.push({ id: 'character-1', name: 'Avatar 1' });
+  const result = { characters, nextCharacterNumber: Math.max(Number.isSafeInteger(saved?.nextCharacterNumber) && saved!.nextCharacterNumber! > 0 ? saved!.nextCharacterNumber! : 1, ...characters.map(c => Number(/^Avatar (\d+)$/.exec(c.name)?.[1] ?? 0) + 1)) };
   memory.set(build, result);
   return result;
 }
@@ -36,20 +37,19 @@ export function useCharacterRoster(build: string) {
 }
 export function addRosterCharacter(roster: CharacterRoster): CharacterRoster {
   const number = roster.nextCharacterNumber;
-  return { characters: [...roster.characters, { id: crypto.randomUUID(), name: `Character ${number}` }], nextCharacterNumber: number + 1 };
+  return { characters: [...roster.characters, { id: crypto.randomUUID(), name: `Avatar ${number}` }], nextCharacterNumber: number + 1 };
 }
 export function renameRosterCharacter(roster: CharacterRoster, id: string, input: string): CharacterRoster {
-  const name = normalizeIgn(input);
-  if (!name) throw new Error('IGN cannot be empty.');
+  const name = requireCharacterName(input);
   if (roster.characters.some(c => c.id !== id && ignKey(c.name) === ignKey(name))) throw new Error('Another character already uses this IGN.');
   return { ...roster, characters: roster.characters.map(c => c.id === id ? { ...c, name } : c) };
 }
 export function deleteRosterCharacter(roster: CharacterRoster, id: string): CharacterRoster {
   const characters = roster.characters.filter(c => c.id !== id);
-  return characters.length ? { ...roster, characters } : { characters: [{ id: crypto.randomUUID(), name: 'Character 1' }], nextCharacterNumber: 2 };
+  return characters.length ? { ...roster, characters } : { characters: [{ id: crypto.randomUUID(), name: 'Avatar 1' }], nextCharacterNumber: 2 };
 }
 export function mergeRosterNames(roster: CharacterRoster, names: string[]): CharacterRoster {
   let result = roster;
   for (const name of names) if (!result.characters.some(c => ignKey(c.name) === ignKey(name))) result = { ...result, characters: [...result.characters, { id: crypto.randomUUID(), name: normalizeIgn(name) }] };
-  return { ...result, nextCharacterNumber: Math.max(result.nextCharacterNumber, ...result.characters.map(c => Number(/^Character (\d+)$/.exec(c.name)?.[1] ?? 0) + 1)) };
+  return { ...result, nextCharacterNumber: Math.max(result.nextCharacterNumber, ...result.characters.map(c => Number(/^Avatar (\d+)$/.exec(c.name)?.[1] ?? 0) + 1)) };
 }
