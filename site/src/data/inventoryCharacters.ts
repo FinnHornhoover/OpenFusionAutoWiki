@@ -35,6 +35,7 @@ export function restorePlannerCharacters(value: unknown, containers: PlannerCont
     ids.add(entry.id); names.add(ignKey(name));
   }
   const restored = withCharacters(base, characters.length ? characters : plannerCharacters(base), saved.activeCharacterId ?? characters[0]?.id ?? 'character-1');
+  restored.archivedCharacters = (Array.isArray(saved.archivedCharacters) ? saved.archivedCharacters : []).filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(c => { const plan = restorePlan({ ...c, staging: [] }, containers, items, build); return { id: c.id, name: c.name, slots: plan.slots, slotMetadata: plan.slotMetadata }; });
   restored.nextCharacterNumber = Number.isSafeInteger(saved.nextCharacterNumber) && saved.nextCharacterNumber! > 0 ? saved.nextCharacterNumber : nextNumber(restored);
   return restored;
 }

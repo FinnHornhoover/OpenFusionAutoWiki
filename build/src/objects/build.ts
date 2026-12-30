@@ -169,6 +169,19 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
         audio.variant(variant);
       };
       defaults.forEach(stage);
+      const appearance = recipes.appearances();
+      const appearanceShaders: Record<string, string> = {};
+      for (const choice of [...appearance.hair, ...appearance.faces]) {
+        for (const part of Object.values(choice.cuts)) {
+          pool.add(pack, part.model);
+          if (part.primary) pool.add(pack, part.primary);
+          if (part.secondary) pool.add(pack, part.secondary);
+          Object.assign(appearanceShaders, pack.shaderNames(part.model));
+        }
+        for (const texture of Object.values(choice.eyes ?? {})) pool.add(pack, texture);
+      }
+      if (Object.keys(appearanceShaders).length) appearance.shaderNames = appearanceShaders;
+      writeFileSync(join(directory, 'appearance.json'), JSON.stringify(appearance));
       const catalog: OutfitCatalog = {
         defaults,
         items: entities.items.map((item) => {

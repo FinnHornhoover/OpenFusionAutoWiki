@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-const shadowScrolls = '.planner-staging, .planner-grid-scroll, .table-scroll, details.dropdown > .dropdown-body';
+const shadowScrolls = '.planner-scroll, .planner-staging, .planner-grid-scroll, .table-scroll, details.dropdown > .dropdown-body';
 
 /** Preserve native wheel directions, translating them when only the other axis scrolls. */
 export function useShadowScroll(): void {

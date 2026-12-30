@@ -25,6 +25,7 @@ export interface ModelPart {
   mount?: Mount;
   renderers?: number[];
   slot?: PartSlot;
+  cut?: 1 | 2;
   autoAnimation?: string | null;
 }
 
@@ -85,6 +86,18 @@ export interface ModelPreview {
   id: number | string;
   variants: PreviewVariant[];
   outfit?: { selected: string[]; byGender?: Partial<Record<Gender, string[]>> };
+}
+
+export interface AvatarAppearancePart {
+  id: number;
+  gender: Gender;
+  cuts: Partial<Record<'1' | '2', ModelPart>>;
+  eyes?: Record<number, string>;
+}
+export interface AvatarAppearanceCatalog {
+  hair: AvatarAppearancePart[];
+  faces: AvatarAppearancePart[];
+  shaderNames?: Record<string, string>;
 }
 
 export interface OutfitCatalog {

@@ -8,6 +8,7 @@ import EntityIndex from './pages/EntityIndex';
 import EntityPage from './pages/EntityPage';
 import NotFound from './pages/NotFound';
 import PlayerStats from './pages/PlayerStats';
+import PlayerEditor from './pages/PlayerEditor';
 import WorldMap from './pages/WorldMap';
 import Combinations from './pages/Combinations';
 import Outfits from './pages/Outfits';
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="/:build/outfits" element={<Outfits />} />
           <Route path="/:build/inventory-planner" element={<InventoryPlanner />} />
           <Route path="/:build/map" element={<WorldMap />} />
+          <Route path="/:build/player-editor" element={<PlayerEditor />} />
           <Route path="/:build/player-stats" element={<PlayerStats />} />
           <Route path="/:build/topics" element={<TopicsIndex />} />
           <Route path="/:build/other-information" element={<PreviousTopicsRoute />} />

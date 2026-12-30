@@ -1,0 +1,224 @@
+import type { PlannerTimeLimit } from './inventoryItemMetadata';
+import { databaseProtocolForBuild } from './inventoryDatabase';
+import type { PlannerState } from './inventoryPlanner';
+export const profileFields = ['FirstName', 'LastName', 'AccountID', 'Slot', 'Level', 'FusionMatter', 'Taros', 'BatteryW', 'BatteryN', 'Mentor', 'PayZoneFlag', 'XCoordinate', 'YCoordinate', 'ZCoordinate', 'Nano1', 'Nano2', 'Nano3', 'WarpLocationFlag', 'BankOwnership'] as const;
+export type ProfileField = typeof profileFields[number];
+export const appearanceFields = ['Gender', 'Body', 'Height', 'EyeColor', 'FaceStyle', 'HairColor', 'HairStyle', 'SkinColor'] as const;
+export type AppearanceField = typeof appearanceFields[number];
+export interface EditorNano {
+  id: number;
+  skill: number;
+  stamina: number;
+}
+export interface EditorTask {
+  key: string;
+  task: number;
+  counters: number[];
+}
+export interface EditorBooster {
+  slot: number;
+  id: number;
+  opt: number;
+  time: PlannerTimeLimit;
+}
+export interface EditorRace {
+  key: string;
+  course: number;
+  score: number;
+  rings: number;
+  time: string;
+  timestamp: string;
+}
+export interface EditorPlayer {
+  id: number;
+  profile: Record<ProfileField, number | string>;
+  appearance: Record<AppearanceField, number> | null;
+  missions: number[] | null;
+  skyways: number[] | null;
+  hints: number[] | null;
+  nanos: EditorNano[];
+  tasks: EditorTask[];
+  boosters: EditorBooster[];
+  friends: number[];
+  blocks: number[];
+  races: EditorRace[];
+  codes: string[];
+}
+export interface EditorAccount {
+  id: number;
+  label: string;
+  selected: number;
+  permission: number;
+}
+export interface EditorSnapshot {
+  protocol: number;
+  accounts: EditorAccount[];
+  players: EditorPlayer[];
+}
+export interface EditorMission {
+  icon?: string;
+  kind?: 'nano' | 'guide' | 'world';
+  id: number;
+  name: string;
+  task: number;
+  tasks: number[];
+  counters: number[];
+  nano: boolean;
+  level: number;
+}
+export interface EditorCatalog {
+  /** Quest item IDs touched by each raw task, including start/end/failure items. */
+  taskQuestItems?: Record<number, number[]>;
+  courses?: {
+    id: number;
+    name: string;
+  }[];
+  appearance?: {
+    faces: {
+      id: number;
+      name: string;
+      gender: number;
+    }[];
+    hairstyles: {
+      id: number;
+      name: string;
+      gender: number;
+    }[];
+  };
+  missions: EditorMission[];
+  nanos: {
+    id: number;
+    skills: number[];
+    level: number;
+    mandatory: boolean;
+    available?: boolean;
+    missions: number[];
+  }[];
+}
+export interface EditorExport {
+  players: EditorPlayer[];
+  accounts: EditorAccount[];
+  inventories: {
+    player: number;
+    plan: PlannerState;
+  }[];
+  catalog: EditorCatalog;
+}
+export const playerName = (p: EditorPlayer): string => `${p.profile.FirstName} ${p.profile.LastName}`.trim();
+export const supportsBoosters = (build: string): boolean => ![104, 20200109].includes(databaseProtocolForBuild(build));
+export function maskBit(bytes: number[] | null, index: number): boolean {
+  return Boolean(bytes && index >= 0 && index < bytes.length * 8 && bytes[index >> 3] & 1 << index % 8);
+}
+export function setMaskBit(bytes: number[], index: number, value: boolean): number[] {
+  if (!Number.isInteger(index) || index < 0 || index >= bytes.length * 8) throw new Error('Flag is outside the supported range.');
+  const next = [...bytes];
+  next[index >> 3] = value ? next[index >> 3] | 1 << index % 8 : next[index >> 3] & ~(1 << index % 8);
+  return next;
+}
+export function newEditorPlayer(id: number, account: number, slot: number, position: {
+  x: number;
+  y: number;
+  z: number;
+}): EditorPlayer {
+  return {
+    id,
+    profile: {
+      FirstName: 'New',
+      LastName: 'Character',
+      AccountID: account,
+      Slot: slot,
+      Level: 1,
+      FusionMatter: 0,
+      Taros: 0,
+      BatteryW: 0,
+      BatteryN: 0,
+      Mentor: 5,
+      PayZoneFlag: 1,
+      XCoordinate: position.x,
+      YCoordinate: position.y,
+      ZCoordinate: position.z,
+      Nano1: 0,
+      Nano2: 0,
+      Nano3: 0,
+      WarpLocationFlag: '0',
+      BankOwnership: 0
+    },
+    appearance: {
+      Gender: 1,
+      Body: 0,
+      Height: 0,
+      EyeColor: 1,
+      FaceStyle: 1,
+      HairColor: 1,
+      HairStyle: 1,
+      SkinColor: 1
+    },
+    missions: Array(128).fill(0),
+    skyways: Array(16).fill(0),
+    hints: Array(16).fill(0),
+    nanos: [],
+    tasks: [],
+    boosters: [],
+    friends: [],
+    blocks: [],
+    races: [],
+    codes: []
+  };
+}
+export function applyNanoLevelRules(player: EditorPlayer, catalog: EditorCatalog): EditorPlayer {
+  const level = Number(player.profile.Level);
+  const nanos = player.nanos.filter(n => {
+    const spec = catalog.nanos.find(v => v.id === n.id);
+    return !spec || spec.level <= level;
+  });
+  for (const spec of catalog.nanos) if (spec.mandatory && spec.level <= level && !nanos.some(n => n.id === spec.id)) nanos.push({
+    id: spec.id,
+    skill: spec.skills[0] ?? 0,
+    stamina: 150
+  });
+  const profile = {
+    ...player.profile
+  };
+  for (const field of ['Nano1', 'Nano2', 'Nano3'] as const) if (Number(profile[field]) && !nanos.some(n => n.id === Number(profile[field]))) profile[field] = 0;
+  return {
+    ...player,
+    profile,
+    nanos
+  };
+}
+export function completeNanoRewards(player: EditorPlayer, nanoIds: number[], catalog: EditorCatalog): EditorPlayer {
+  let missions = player.missions;
+  const completed = new Set(catalog.nanos.filter(n => nanoIds.includes(n.id)).flatMap(n => n.missions));
+  if (missions?.length === 128) for (const id of completed) if (id > 0 && id <= 1024) missions = setMaskBit(missions, id - 1, true);
+  const tasks = player.tasks.filter(t => !catalog.missions.some(m => completed.has(m.id) && m.tasks.includes(t.task)));
+  return {
+    ...player,
+    missions,
+    tasks
+  };
+}
+
+export function unlockEligibleNanos(player: EditorPlayer, catalog: EditorCatalog): EditorPlayer {
+  const owned = new Set(player.nanos.map(n => n.id));
+  const added = catalog.nanos.filter(n => n.available !== false && n.level <= Number(player.profile.Level) && !owned.has(n.id));
+  if (!added.length) return player;
+  return { ...player, nanos: [...player.nanos, ...added.map(n => ({ id: n.id, skill: n.skills[0] ?? 0, stamina: 150 }))] };
+}
+
+export function completeAllMissions(player: EditorPlayer, catalog: EditorCatalog): EditorPlayer {
+  if (player.missions?.length !== 128) return player;
+  let missions = player.missions;
+  const tasks = new Set<number>();
+  for (const mission of catalog.missions) {
+    if (mission.id < 1 || mission.id > 1024) continue;
+    if (!maskBit(missions, mission.id - 1)) missions = setMaskBit(missions, mission.id - 1, true);
+    for (const task of mission.tasks) tasks.add(task);
+  }
+  const remaining = player.tasks.filter(task => !tasks.has(task.task));
+  return missions === player.missions && remaining.length === player.tasks.length ? player : { ...player, missions, tasks: remaining };
+}
+
+export function resetAllMissions(player: EditorPlayer): EditorPlayer {
+  if (player.missions?.length !== 128 || !player.tasks.length && player.missions.every(byte => byte === 0)) return player;
+  return { ...player, missions: Array(128).fill(0), tasks: [] };
+}

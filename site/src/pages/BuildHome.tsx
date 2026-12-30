@@ -22,6 +22,7 @@ const TOOL_LINKS = [
   { type: 'combinations', label: 'Combinations' },
   { type: 'outfits', label: 'Outfit Picker' },
   { type: 'inventory-planner', label: 'Inventory Planner' },
+  { type: 'player-editor', label: 'Player Editor' },
 ];
 
 const NAV_SECTIONS = [

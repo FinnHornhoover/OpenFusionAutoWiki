@@ -11,7 +11,7 @@ function clock(seconds: number): string {
   return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}`;
 }
 
-export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView = false, options }: { variant: PreviewVariant; baseUrl: string; audioFile?: string; preserveView?: boolean; options?: ReactNode }) {
+export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView = false, showControls = true, options }: { variant: PreviewVariant; baseUrl: string; audioFile?: string; preserveView?: boolean; showControls?: boolean; options?: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer>();
   const savedView = useRef<ViewState>();
@@ -48,7 +48,7 @@ export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView 
     void mountViewer(container.current, variant, baseUrl, controller.signal, {
       paused, audioFile,
       view: preserveView ? savedView.current : undefined,
-      onPlayback: (state) => { if (!controller.signal.aborted) { playbackRef.current = state; setPlayback(state); } },
+      onPlayback: (state) => { if (showControls && !controller.signal.aborted) { playbackRef.current = state; setPlayback(state); } },
     }).then((instance) => {
       if (controller.signal.aborted) { instance.dispose(); return; }
       viewer.current = instance;
@@ -67,7 +67,7 @@ export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView 
       viewer.current?.dispose();
       viewer.current = undefined;
     };
-  }, [variant, baseUrl, audioFile, attempt, preserveView]);
+  }, [variant, baseUrl, audioFile, attempt, preserveView, showControls]);
 
   const select = (name: string): void => {
     const request = ++animationRequest.current;
@@ -107,10 +107,10 @@ export default function ModelCanvas({ variant, baseUrl, audioFile, preserveView 
     <div className={`model-canvas${ready ? ' model-canvas-ready' : ''}`}>
       <div className="model-preview-stage" ref={container}>
         {!ready && !error && <span className="model-preview-status" role="status">Loading model…</span>}
-        {ready && <PreviewOptionsButton />}
+        {ready && showControls && <PreviewOptionsButton />}
       </div>
       {error && <p className="model-preview-error" role="alert">Preview unavailable: {error} <button onClick={() => setAttempt((n) => n + 1)}>Retry</button></p>}
-      {ready && <section className="model-preview-controls" aria-label="3D viewing options">
+      {ready && showControls && <section className="model-preview-controls" aria-label="3D viewing options">
         {options}
         {audioFile && <SoundControls controller={() => viewer.current} />}
         {!!variant.weaponShots?.length && <div className="model-preview-weapon">

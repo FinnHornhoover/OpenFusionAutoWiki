@@ -1,0 +1,109 @@
+import type { Area, Mission, MissionIndexEntry, Nano } from './types';
+import type { EditorCatalog, EditorMission } from './playerEditor';
+import { loadChunk } from './useEntity';
+export interface EditorPosition {
+  name: string;
+  area: string;
+  x: number;
+  y: number;
+  z: number;
+}
+export interface PlayerEditorData {
+  catalog: EditorCatalog;
+  nanos: Nano[];
+  areas: Area[];
+  positions: EditorPosition[];
+  transport: {
+    kind: 'scamper' | 'woosh' | 'skyway';
+    id: number;
+    name: string;
+  }[];
+}
+export async function loadPlayerEditorData(build: string): Promise<PlayerEditorData> {
+  const get = async <T,>(path: string): Promise<T> => {
+    const response = await fetch(`/data/${build}/${path}`);
+    if (!response.ok) throw new Error(`Could not load ${path}.`);
+    return response.json();
+  };
+  const [index, nanos, areaBucket, courses] = await Promise.all([get<MissionIndexEntry[]>('index/missions.json'), loadChunk(build, 'nanos', 0), loadChunk(build, 'areas', 0), get<{
+    id: number;
+    name: string;
+  }[]>('index/infected-zones.json')]);
+  const chunks = await Promise.all([...new Set(index.map(m => Math.floor(m.id / 250)))].map(c => loadChunk(build, 'missions', c)));
+  const missions = chunks.flatMap(c => Object.values(c) as Mission[]);
+  // Generated task order is progression order. No later-task selection is exposed.
+  const entries: EditorMission[] = missions.map(m => {
+    const task = m.tasks.find(t => t.state === 'SuccessTask' || !t.state);
+    return {
+      id: m.id,
+      kind: m.type === 'Guide' ? 'guide' : m.type === 'Nano' ? 'nano' : 'world',
+      name: m.name,
+      icon: (m.startNPC ?? m.journalNPC)?.icon,
+      task: task?.id ?? 0,
+      tasks: m.tasks.map(t => t.id),
+      counters: [0, 1, 2].map(i => task?.monsterRequirements[i]?.killCount ?? 0),
+      nano: Boolean(m.rewards.nano),
+      level: m.level
+    };
+  });
+  const areas = Object.values(areaBucket) as Area[];
+  const positions = areas.flatMap(area => area.npcs.filter(n => n.instanceID === 0 && n.showOnMap && n.points.length <= 1).map(n => ({
+    name: n.ref.name,
+    area: area.id,
+    x: n.x,
+    y: n.y,
+    z: n.z
+  })));
+  const nanoList = Object.values(nanos) as Nano[];
+  const academy = build !== 'retrobution' && (build.match(/\d{8}/)?.[0] ?? '') >= '20110213';
+  const mandatory = academy ? [] : Object.values(await loadChunk('beta-20100104', 'nanos', 0)) as Nano[];
+  // New generated editor metadata preserves raw objective array positions and registration IDs.
+  const response = await fetch(`/data/${build}/player-editor.json`);
+  const extra = response.ok ? (await response.json()) as {
+    missions?: {
+      id: number;
+      task: number;
+      counters: number[];
+      nano: boolean;
+    }[];
+    taskQuestItems?: EditorCatalog['taskQuestItems'];
+    appearance?: EditorCatalog['appearance'];
+    transport?: PlayerEditorData['transport'];
+  } : null;
+  if (extra?.missions) for (const entry of entries) {
+    const raw = extra.missions.find(v => v.id === entry.id);
+    if (raw) {
+      entry.task = raw.task;
+      entry.counters = raw.counters;
+      entry.nano = raw.nano;
+    } else entry.task = 0;
+  } else for (const entry of entries) entry.task = 0; // Never guess a canonical task/counter array from display-only data.
+  return {
+    catalog: {
+      courses: courses.map(c => ({
+        id: c.id,
+        name: c.name
+      })),
+      appearance: extra?.appearance,
+      taskQuestItems: extra?.taskQuestItems,
+      missions: entries,
+      nanos: nanoList.map(n => ({
+        id: n.id,
+        skills: n.powers.map(p => p.skillId),
+        level: mandatory.find(base => base.id === n.id && base.obtainable !== false)?.awardLevel ?? n.awardLevel,
+        missions: n.missionsRewarding.map(m => Number(m.id)),
+        available: n.obtainable !== false,
+        mandatory: mandatory.some(base => base.id === n.id && base.obtainable !== false) && n.obtainable !== false
+      }))
+    },
+    nanos: nanoList,
+    areas,
+    positions,
+    transport: extra?.transport ?? []
+  };
+}
+export function editorSpawn(data: PlayerEditorData, build: string): EditorPosition | undefined {
+  const academy = build !== 'retrobution' && (build.match(/\d{8}/)?.[0] ?? '') >= '20110213';
+  const area = academy ? 'sector-v-the-suburbs' : 'sector-v-the-future';
+  return data.positions.find(p => p.area === area && p.name === 'Computress') ?? data.positions.find(p => p.area === area) ?? data.positions[0];
+}

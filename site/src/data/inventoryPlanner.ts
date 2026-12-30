@@ -2,7 +2,7 @@ import { combinedAppearance, defaultItemMetadata, encodeTimeLimit, itemInteger, 
 
 export interface PlannerContainer { id: string; name: string; columns: number; size: number }
 export interface PlannerCharacter { id: string; name: string; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]> }
-export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]>; characters?: PlannerCharacter[]; activeCharacterId?: string; nextCharacterNumber?: number }
+export interface PlannerState { staging: string[]; stagingOffsets?: number[]; slots: Record<string, (string | null)[]>; slotMetadata?: Record<string, (PlannerItemMetadata | null)[]>; characters?: PlannerCharacter[]; archivedCharacters?: PlannerCharacter[]; activeCharacterId?: string; nextCharacterNumber?: number }
 export interface PlannerSelection { area: string; indices: number[]; anchor: number }
 export interface StagingLane { id: string; name: string; indices: number[]; cells: (number | null)[] }
 export interface PlannerPoint { x: number; y: number }

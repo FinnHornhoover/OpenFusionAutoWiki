@@ -23,6 +23,7 @@ import { buildMissionMobLocationMap } from './normalize/mobLocations.js';
 import { normalizeNanos } from './normalize/nanos.js';
 import { normalizeNpcs } from './normalize/npcs.js';
 import { normalizePlayerStats } from './normalize/playerStats.js';
+import { normalizePlayerEditor } from './normalize/playerEditor.js';
 import { buildNpcLocationMap } from './normalize/npcLocations.js';
 import { buildNpcNameIndex } from './normalize/npcNameIndex.js';
 import { writeRouteMaps } from './normalize/routes.js';
@@ -156,6 +157,7 @@ async function main(): Promise<void> {
     totalNanoChunks += na.chunks;
     totalLinkedNanos += na.linked;
 
+    await normalizePlayerEditor(d.path, slug);
     const ps = await normalizePlayerStats(d.path, slug, iconMap);
     totalPlayerStats += ps.count;
 

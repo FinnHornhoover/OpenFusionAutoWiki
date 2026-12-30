@@ -1,5 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { PlannerDialog } from './PlannerUi';
+import DatabaseFilePicker from './DatabaseFilePicker';
+import { chooseDatabaseExport, saveDatabaseExport, type DatabaseFileHandle } from '../data/databaseLocation';
 import type { InventoryDatabaseClient } from '../data/inventoryDatabaseClient';
 import type { DatabaseCharacterMatch, DatabaseItem, DatabasePlayer, InventoryDatabaseInfo } from '../data/inventoryDatabase';
 import type { PlannerCharacter } from '../data/inventoryPlanner';
@@ -18,20 +20,20 @@ interface Props {
 }
 
 export default function InventoryTransferDialog({ mode, opener, build, items, characters, onImport, onDatabaseImport, onExport, onCancel }: Props) {
-  const title = useId(), dialog = useRef<HTMLDialogElement>(null), picker = useRef<HTMLSelectElement>(null), alive = useRef(true);
+  const picker = useRef<HTMLSelectElement>(null), alive = useRef(true);
   const [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [format, setFormat] = useState<'csv' | 'database'>('csv');
   const [loading, setLoading] = useState(false), [info, setInfo] = useState<InventoryDatabaseInfo | null>(null);
   const [query, setQuery] = useState(''), [players, setPlayers] = useState<DatabasePlayer[]>([]), [selectedPlayers, setSelectedPlayers] = useState<DatabasePlayer[]>([]);
   const [matches, setMatches] = useState<DatabaseCharacterMatch[]>([]), [selectedExports, setSelectedExports] = useState<Set<string>>(new Set());
   const [searching, setSearching] = useState(false), [unlockBanks, setUnlockBanks] = useState(false);
+  const selectedHandle = useRef<DatabaseFileHandle | undefined>();
   const client = useRef<InventoryDatabaseClient | null>(null), generation = useRef(0);
   const name = mode === 'import' ? 'Import' : 'Export';
   useLayoutEffect(() => {
-    alive.current = true; const modal = dialog.current!; modal.showModal(); picker.current?.focus({ preventScroll: true });
+    alive.current = true;
     return () => {
       alive.current = false; generation.current++; client.current?.close(); client.current = null;
-      modal.close(); if (opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, [opener]);
 
@@ -51,27 +53,32 @@ export default function InventoryTransferDialog({ mode, opener, build, items, ch
 
   const resetDatabase = () => {
     generation.current++; client.current?.close(); client.current = null;
+    selectedHandle.current = undefined;
     setInfo(null); setSelectedPlayers([]); setPlayers([]); setMatches([]); setSelectedExports(new Set());
     setQuery(''); setSearching(false); setLoading(false); setUnlockBanks(false);
   };
-  const loadDatabase = async (file: File) => {
+  const loadDatabase = async (file: File, handle?: DatabaseFileHandle): Promise<boolean> => {
     resetDatabase(); setFile(file); setError(''); setLoading(true);
     const current = generation.current;
     try {
       const { InventoryDatabaseClient } = await import('../data/inventoryDatabaseClient');
-      if (!alive.current || current !== generation.current) return;
+      if (!alive.current || current !== generation.current) return false;
       const database = new InventoryDatabaseClient(); client.current = database;
       const result = await database.open(file, build, items.map(({ id, buyPrice }) => ({ id, buyPrice })));
       const matched = mode === 'export' ? await database.matchPlayers(characters.map(character => character.name)) : [];
       if (alive.current && current === generation.current) {
+        selectedHandle.current = handle;
         setInfo(result); setMatches(matched);
         setSelectedExports(new Set(characters.filter(character => matched.find(match => ignKey(match.name) === ignKey(character.name))?.players.length === 1).map(character => character.id)));
+        return true;
       }
+      return false;
     } catch (error) {
       if (alive.current && current === generation.current) {
         client.current?.close(); client.current = null;
         setError(error instanceof Error ? error.message : 'Could not open this database.');
       }
+      return false;
     } finally { if (alive.current && current === generation.current) setLoading(false); }
   };
   const togglePlayer = (player: DatabasePlayer) => {
@@ -94,27 +101,18 @@ export default function InventoryTransferDialog({ mode, opener, build, items, ch
         if (!alive.current || current !== generation.current) return;
         onDatabaseImport(next);
       } else {
+        const destination = await chooseDatabaseExport(build, selectedHandle.current);
+        if (!destination || !alive.current || current !== generation.current) return;
         const bytes = await client.current!.exportPlayers(selected.map(({ character, players }) => ({ player: players[0].id, name: character.name, plan: { ...character, staging: [] } })), unlockBanks);
         if (!alive.current || current !== generation.current) return;
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.sqlite3' }));
-        const link = document.createElement('a'); link.href = url; link.download = 'database.db';
-        document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await saveDatabaseExport(build, destination, bytes);
       }
       if (alive.current && current === generation.current) onCancel();
     } catch (error) { if (alive.current) setError(error instanceof Error ? error.message : `Could not ${mode} ${format === 'csv' ? 'CSV' : 'database'}.`); }
     finally { if (alive.current) setBusy(false); }
   };
-  return createPortal(<dialog ref={dialog} className="planner-sort-dialog planner-transfer-dialog" aria-labelledby={title}
-    onCancel={event => { event.preventDefault(); onCancel(); }} onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
-      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled)');
-      const first = controls[0], last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }}>
+  return <PlannerDialog title={`${name} inventory`} className="planner-transfer-dialog" opener={opener} initialFocus={picker} onClose={onCancel}>
     <form onSubmit={event => { event.preventDefault(); void run(); }}>
-      <h2 id={title}>{name} inventory</h2>
       <fieldset disabled={busy}>
         <label>Format<select className="styled-select" ref={picker} value={format} onChange={event => {
           resetDatabase(); setFile(null); setError(''); setFormat(event.target.value as typeof format);
@@ -126,10 +124,9 @@ export default function InventoryTransferDialog({ mode, opener, build, items, ch
             {mode === 'export' && <ol className="planner-database-note planner-database-instructions">
               <li>Make sure your server is stopped.</li><li>Back up your database.db.</li>
               <li>Select your database.db and the matching characters to export.</li>
-              <li>Export, and replace your database.db with the file you downloaded.</li>
+              <li>Export and save over your database.db, or replace it with the downloaded file.</li>
             </ol>}
-            <label>Database file<input key="database" type="file" accept=".db,.sqlite,.sqlite3,application/vnd.sqlite3,application/x-sqlite3" aria-label="Server database file"
-              onChange={event => { const file = event.target.files?.[0]; if (file) void loadDatabase(file); }} /></label>
+            <DatabaseFilePicker build={build} label="Database file" disabled={busy || loading} autoLoad={!info} onSelect={loadDatabase} />
             {loading && <p role="status">Opening database…</p>}
             {info && <small className="planner-database-note">{info.protocolLabel} / {info.playerCount} players{!info.exactBuildKnown ? ' / Exact beta build is not stored.' : ''}</small>}
             {info && mode === 'import' && <div className="planner-database-player">
@@ -164,5 +161,5 @@ export default function InventoryTransferDialog({ mode, opener, build, items, ch
       <div className="planner-sort-actions"><button type="button" onClick={onCancel}>Cancel</button>
         <button type="submit" disabled={busy || !ready}>{busy ? `${mode === 'import' ? 'Importing' : 'Exporting'}…` : format === 'database' ? `${name} ${count} ${count === 1 ? 'character' : 'characters'}` : name}</button></div>
     </form>
-  </dialog>, document.body);
+  </PlannerDialog>;
 }

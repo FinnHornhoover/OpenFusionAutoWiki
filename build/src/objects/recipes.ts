@@ -1,4 +1,4 @@
-import type { Color, Gender, ModelPart, ModelPreview, Mount, PartSlot, PreviewType, PreviewVariant } from '../../../shared/objects.js';
+import type { AvatarAppearanceCatalog, AvatarAppearancePart, Color, Gender, ModelPart, ModelPreview, Mount, PartSlot, PreviewType, PreviewVariant } from '../../../shared/objects.js';
 import { Pack } from './pack.js';
 import { vehicleStyle, weaponStyle } from '../../../shared/animations.js';
 
@@ -57,7 +57,8 @@ export class Recipes {
     let primary = mesh[`m_pstr${prefix}TextureString`];
     if (cut && valid(primary)) primary = `${primary}_a`;
     const secondary = mode === 'worn' ? `${gender}_skin` : mesh[`m_pstr${prefix}TextureString2`];
-    return this.part(paths, mode, primary, secondary, mount);
+    const part = this.part(paths, mode, primary, secondary, mount);
+    return part && cut ? { ...part, cut: cut as 1 | 2 } : part;
   }
 
   private palette(kind: 'skin' | 'hair', index: number): Color | undefined {
@@ -90,6 +91,33 @@ export class Recipes {
 
   avatars(): PreviewVariant[] {
     return (['m', 'f'] as const).flatMap((gender) => this.avatar(gender) ?? []);
+  }
+
+  appearances(): AvatarAppearanceCatalog {
+    const choices = (kind: 'Head' | 'Face'): AvatarAppearancePart[] => {
+      const table = this.xdt[`m_p${kind}ItemTable`];
+      return (table?.m_pItemData ?? []).flatMap(row => {
+        const id = Number(row.m_iItemNumber);
+        if (id < 1 || kind === 'Head' && id === 24) return [];
+        const gender: Gender = kind === 'Head' ? id <= 23 ? 'm' : 'f' : id <= 5 || id > 10 && id % 2 === 1 ? 'm' : 'f';
+        const mesh = table.m_pItemMeshData[Number(row.m_iMesh)];
+        const cuts: AvatarAppearancePart['cuts'] = {};
+        for (const cut of [1, 2] as const) {
+          const part = this.meshPart(mesh, gender, 'worn', undefined, cut);
+          if (part) cuts[String(cut) as '1' | '2'] = { ...part, slot: kind === 'Head' ? 'hair' : 'face' };
+        }
+        if (!cuts['1']) return [];
+        const eyes: Record<number, string> = {};
+        if (kind === 'Face') for (let eye = 1; eye <= (this.pack.manifest.build === 'retrobution' ? 10 : 5); eye++) {
+          const name = mesh?.[`m_pstr${gender.toUpperCase()}TextureString`];
+          if (!valid(name)) continue;
+          const texture = this.texture(`${name}_${String.fromCharCode(96 + eye)}`, false, cuts['1'].model);
+          if (texture) eyes[eye] = texture;
+        }
+        return [{ id, gender, cuts, ...(kind === 'Face' ? { eyes } : {}) }];
+      });
+    };
+    return { hair: choices('Head'), faces: choices('Face') };
   }
 
   private hnpc(row: Row): PreviewVariant | undefined {

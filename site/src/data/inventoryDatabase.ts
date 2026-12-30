@@ -110,8 +110,8 @@ export class InventoryDatabase {
     return this.player(rows[0]);
   }
 
-  private validateItem(id: string, area: Area, index: number): void {
-    if (!/^\d+-\d+$/.test(id) || !this.items.has(id)) throw new Error(`Item ${id} is not available in ${this.build}. Switch to the correct build before importing or exporting.`);
+  private validateItem(id: string, area: Area, index: number, preserveUnknown = false): void {
+    if (!/^\d+-\d+$/.test(id) || !this.items.has(id) && !preserveUnknown) throw new Error(`Item ${id} is not available in ${this.build}. Switch to the correct build before importing or exporting.`);
     if (area.id === 'equipment' && Number(id.split('-')[0]) !== plannerWornSlots[index]?.typeId) throw new Error(`Item ${id} does not fit worn slot ${index + 1}.`);
   }
 
@@ -154,7 +154,8 @@ export class InventoryDatabase {
     return this.exportPlayers([{ player: id, name: this.getPlayer(id).name, plan }], unlockBanks, exportedAt);
   }
 
-  exportPlayers(characters: DatabaseExportCharacter[], unlockBanks = false, exportedAt = Math.floor(Date.now() / 1000)): Uint8Array {
+  exportPlayers(characters: DatabaseExportCharacter[], unlockBanks = false, exportedAt = Math.floor(Date.now() / 1000), options: { transaction?: boolean; preserveUnknown?: boolean } = {}): Uint8Array {
+    const manageTransaction = options.transaction !== false;
     if (!characters.length || new Set(characters.map(character => character.player)).size !== characters.length) throw new Error('Choose one or more different players.');
     // Validate every character before changing any records. All writes share one transaction.
     const changes = characters.map(({ player: id, name, plan }) => {
@@ -166,17 +167,23 @@ export class InventoryDatabase {
         if (!Array.isArray(values) || values.length !== area.size) throw new Error('The planner containers do not match this database build.');
         values.forEach((item, index) => {
           if (item === null) return;
-          this.validateItem(item, area, index);
           const metadata = plannerItemMetadata(plan, area.id, index, this.items, this.build)!;
           if (!restoreItemMetadata(metadata)) throw new Error(`Invalid item metadata in ${area.id} slot ${index + 1}.`);
           const timeLimit = resolveTimeLimit(metadata.timeLimit, exportedAt), [type, itemID] = item.split('-').map(Number);
+          let preserveUnknown = false;
+          if (options.preserveUnknown && !this.items.has(item)) {
+            const original = this.rows('SELECT Type,ID,Opt,TimeLimit FROM Inventory WHERE PlayerID=? AND Slot=?', [id, area.start + index])[0];
+            preserveUnknown = Boolean(original && Number(original[0]) === type && Number(original[1]) === itemID && Number(original[2]) === metadata.opt && Number(original[3]) === timeLimit);
+            if (!preserveUnknown) throw new Error(`Unrecognized item ${item} can only be preserved unchanged in its original slot.`);
+          }
+          this.validateItem(item, area, index, preserveUnknown);
           records.push([id, area.start + index, itemID, type, metadata.opt, timeLimit]);
           unlock |= area.unlock;
         });
       }
       return { id, records, unlock };
     });
-    this.db.run('PRAGMA foreign_keys = ON; BEGIN IMMEDIATE TRANSACTION;');
+    if (manageTransaction) this.db.run('PRAGMA foreign_keys = ON; BEGIN IMMEDIATE TRANSACTION;');
     try {
       const statement = this.db.prepare('INSERT INTO Inventory (PlayerID, Slot, ID, Type, Opt, TimeLimit) VALUES (?, ?, ?, ?, ?, ?)');
       try {
@@ -186,9 +193,9 @@ export class InventoryDatabase {
           if (unlockBanks && unlock) this.db.run('UPDATE Players SET BankOwnership = BankOwnership | ? WHERE PlayerID = ?', [unlock, id]);
         }
       } finally { statement.free(); }
-      this.db.run('COMMIT;');
-    } catch (error) { this.db.run('ROLLBACK;'); throw error; }
-    return this.db.export();
+      if (manageTransaction) this.db.run('COMMIT;');
+    } catch (error) { if (manageTransaction) this.db.run('ROLLBACK;'); throw error; }
+    return manageTransaction ? this.db.export() : new Uint8Array();
   }
 
   close(): void { if (!this.closed) { this.db.close(); this.closed = true; } }

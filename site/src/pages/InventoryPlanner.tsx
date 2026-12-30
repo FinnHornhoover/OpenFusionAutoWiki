@@ -9,6 +9,9 @@ import InventoryMoveDialog from '../components/InventoryMoveDialog';
 import InventoryItemDialog, { type EditablePlannerItem } from '../components/InventoryItemDialog';
 import InventoryTransferDialog from '../components/InventoryTransferDialog';
 import InventoryCharacters from '../components/InventoryCharacters';
+import { PlannerHistoryControls, PlannerTransferControls, PlannerScrollFades } from '../components/PlannerUi';
+import { readCharacterRoster, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
+import { reconcileInventoryRoster } from '../data/inventoryRoster';
 import { addPlannerCharacter, characterPlanCsv, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, renamePlannerCharacter, restorePlannerCharacters, selectPlannerCharacter } from '../data/inventoryCharacters';
 import { deleteCharacterFromHistory, plannerContents, recordPlannerChange, redoPlannerChange, samePlannerContents, undoPlannerChange, type PlannerHistory } from '../data/inventoryHistory';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
@@ -76,12 +79,13 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const consumedStagingRequest = useRef<string | null>(null);
   const drops = useIndex<PlannerDropSource>(build, 'inventory-planner-drops');
   const containers = useMemo(() => plannerContainers(build), [build]);
+  const roster = useCharacterRoster(build);
   const storageKey = `inventory-planner:v2:${build}`;
   const [storageError, setStorageError] = useState(false);
   const [history, setHistory] = useState<PlannerHistory>(() => {
     let saved: unknown = null;
     try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(`inventory-planner:v1:${build}`) ?? 'null'); } catch { /* Start a usable empty plan if storage is unavailable. */ }
-    const present = restorePlannerCharacters(saved, containers, new Map(items.map(item => [item.id, item])), build);
+    const present = reconcileInventoryRoster(restorePlannerCharacters(saved, containers, new Map(items.map(item => [item.id, item])), build), readCharacterRoster(build), containers);
     return { past: [], present, future: [] };
   });
   // A development hot reload can retain snapshots from the old workspace-history format.
@@ -90,6 +94,20 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   }
   const plan = history.present;
   const characters = useMemo(() => plannerCharacters(plan), [plan]);
+  useEffect(() => {
+    setHistory(previous => {
+      const current = plannerCharacters(previous.present);
+      if (JSON.stringify(current.map(({ id, name }) => ({ id, name }))) === JSON.stringify(roster.characters)) return previous;
+      let pruned = previous;
+      for (const removed of current.filter(c => !roster.characters.some(r => r.id === c.id))) pruned = deleteCharacterFromHistory(pruned, removed.id, new Map(items.map(item => [item.id, item])));
+      return { past: pruned.past, future: pruned.future,
+        present: reconcileInventoryRoster(previous.present, roster, containers) };
+    });
+  }, [roster, containers, items]);
+  function publishNames(next: PlannerState) {
+    writeCharacterRoster(build, { characters: plannerCharacters(next).map(({ id, name }) => ({ id, name })), nextCharacterNumber: next.nextCharacterNumber ?? roster.nextCharacterNumber });
+  }
+
   const [transferRequest, setTransferRequest] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
   const [editRequest, setEditRequest] = useState<{ choice: EditablePlannerItem; opener: HTMLElement } | null>(null);
   const transferGeneration = useRef(0);
@@ -351,6 +369,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
 
   function renameCharacter(id: string, name: string) {
     const renamed = renamePlannerCharacter(plan, id, name);
+    publishNames(renamed);
     setHistory(previous => ({ ...previous, present: renamePlannerCharacter(previous.present, id, plannerCharacters(renamed).find(character => character.id === id)!.name) }));
     setSelection(null); setMessage('');
   }
@@ -864,6 +883,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     const text = await file.text();
     if (!alive.current || generation !== transferGeneration.current) return;
     const next = importCharacterPlanCsv(text, plan, containers, build, itemMap);
+    publishNames(next);
     finishDrag(); commit(next);
   }
 
@@ -897,20 +917,10 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           </svg>
         </button>
         <div className="planner-actions" role="group" aria-label="Planner actions">
-          <button type="button" className="planner-history-button" aria-label="Undo" title="Undo" disabled={!canUndo} onClick={undo}>
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m9 5-5 5 5 5M4 10h9a6 6 0 0 1 6 6v3" />
-            </svg>
-          </button>
-          <button type="button" className="planner-history-button" aria-label="Redo" title="Redo" disabled={!canRedo} onClick={redo}>
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m15 5 5 5-5 5M20 10h-9a6 6 0 0 0-6 6v3" />
-            </svg>
-          </button>
-          <div className="planner-csv-actions">
-            <button type="button" className="planner-import" onClick={(event) => { transferGeneration.current++; setTransferRequest({ mode: 'import', opener: event.currentTarget }); }}><span>Import</span></button>
-            <button type="button" className="planner-export" onClick={(event) => { transferGeneration.current++; setTransferRequest({ mode: 'export', opener: event.currentTarget }); }}><span>Export</span></button>
-          </div>
+          <PlannerHistoryControls canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
+          <PlannerTransferControls
+            onImport={event => { transferGeneration.current++; setTransferRequest({ mode: 'import', opener: event.currentTarget }); }}
+            onExport={event => { transferGeneration.current++; setTransferRequest({ mode: 'export', opener: event.currentTarget }); }} />
         </div>
       </div>
       <InventoryCharacters characters={characters} active={plan.activeCharacterId!}
@@ -920,13 +930,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
         }}
         onAdd={() => {
           cancelSort(); finishDrag(); cancelMarquee(); setSelection(null); setEditRequest(null); setMessage('');
-          setHistory(previous => ({ ...previous, present: addPlannerCharacter(previous.present, containers) }));
+          const next = addPlannerCharacter(plan, containers);
+          publishNames(next); setHistory(previous => ({ ...previous, present: next }));
         }}
         onRename={renameCharacter}
         onDelete={id => {
           cancelSort(); finishDrag(); cancelMarquee();
           setSelection(null); setEditRequest(null); setMessage('');
-          setHistory(previous => deleteCharacterFromHistory(previous, id, itemMap));
+          const next = deleteCharacterFromHistory(history, id, itemMap);
+          publishNames(next.present); setHistory(next);
         }} />
       {message && <p className="planner-status" role="status">{message}</p>}
       {storageError && <p role="alert">Autosave unavailable.</p>}
@@ -990,10 +1002,7 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
               </div>
               {selectionBox('staging')}
             </div>
-            <span className="planner-scroll-fade planner-scroll-fade-top" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 10 4-4 4 4" /></svg></span>
-            <span className="planner-scroll-fade planner-scroll-fade-bottom" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg></span>
-            <span className="planner-scroll-fade planner-scroll-fade-left" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m10 4-4 4 4 4" /></svg></span>
-            <span className="planner-scroll-fade planner-scroll-fade-right" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m6 4 4 4-4 4" /></svg></span>
+            <PlannerScrollFades />
           </div>
         </section>
       </div>
@@ -1060,10 +1069,9 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
     {transferRequest && <InventoryTransferDialog {...transferRequest} build={build} items={items} characters={characters}
       onImport={importCsv} onExport={exportCsv} onCancel={cancelTransfer} onDatabaseImport={(imported) => {
         finishDrag();
-        setHistory(previous => {
-          const next = importPlannerCharacters(previous.present, imported, containers);
-          return recordPlannerChange(previous, next, itemMap);
-        });
+        const next = importPlannerCharacters(plan, imported, containers);
+        publishNames(next);
+        setHistory(previous => recordPlannerChange(previous, next, itemMap));
         setSelection(null); setMessage('');
       }} />}
     {sortRequest && <InventorySortDialog name={sortRequest.name} opener={sortRequest.opener} initialOptions={sortOptions}

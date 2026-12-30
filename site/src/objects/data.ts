@@ -13,7 +13,7 @@ export function previewJson<T>(url: string): Promise<T | null> {
   let promise = cache.get(url);
   if (!promise) {
     promise = fetch(url).then((response) => {
-      if (response.status === 404) return null;
+      if (response.status === 404) { cache.delete(url); return null; }
       if (!response.ok) throw new Error(`Preview data failed (${response.status})`);
       return response.json();
     }).catch(() => { cache.delete(url); return null; });
