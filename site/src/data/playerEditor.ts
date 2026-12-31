@@ -29,6 +29,12 @@ export interface EditorRace {
   time: string;
   timestamp: string;
 }
+export interface MissionEdits {
+  completionIds: number[];
+  activeIds: number[];
+  removedTaskIds: number[];
+  resetAll: boolean;
+}
 export interface EditorPlayer {
   id: number;
   profile: Record<ProfileField, number | string>;
@@ -38,6 +44,7 @@ export interface EditorPlayer {
   hints: number[] | null;
   nanos: EditorNano[];
   tasks: EditorTask[];
+  missionEdits?: MissionEdits;
   boosters: EditorBooster[];
   friends: number[];
   blocks: number[];
@@ -114,6 +121,14 @@ export function setMaskBit(bytes: number[], index: number, value: boolean): numb
   const next = [...bytes];
   next[index >> 3] = value ? next[index >> 3] | 1 << index % 8 : next[index >> 3] & ~(1 << index % 8);
   return next;
+}
+export function emptyMissionEdits(): MissionEdits {
+  return { completionIds: [], activeIds: [], removedTaskIds: [], resetAll: false };
+}
+export function markMissionEdits(player: EditorPlayer, changes: Partial<MissionEdits>): EditorPlayer {
+  const current = player.missionEdits ?? emptyMissionEdits();
+  const merge = (key: 'completionIds' | 'activeIds' | 'removedTaskIds') => [...new Set([...current[key], ...(changes[key] ?? [])])].sort((a, b) => a - b);
+  return { ...player, missionEdits: { completionIds: merge('completionIds'), activeIds: merge('activeIds'), removedTaskIds: merge('removedTaskIds'), resetAll: current.resetAll || changes.resetAll === true } };
 }
 export function newEditorPlayer(id: number, account: number, slot: number, position: {
   x: number;
@@ -215,10 +230,14 @@ export function completeAllMissions(player: EditorPlayer, catalog: EditorCatalog
     for (const task of mission.tasks) tasks.add(task);
   }
   const remaining = player.tasks.filter(task => !tasks.has(task.task));
-  return missions === player.missions && remaining.length === player.tasks.length ? player : { ...player, missions, tasks: remaining };
+  const ids = catalog.missions.filter(mission => mission.id >= 1 && mission.id <= 1024).map(mission => mission.id);
+  const edits = player.missionEdits ?? emptyMissionEdits();
+  const completionIds = new Set(edits.completionIds), activeIds = new Set(edits.activeIds);
+  if (missions === player.missions && remaining.length === player.tasks.length && ids.every(id => completionIds.has(id) && activeIds.has(id))) return player;
+  return markMissionEdits({ ...player, missions, tasks: remaining }, { completionIds: ids, activeIds: ids });
 }
 
 export function resetAllMissions(player: EditorPlayer): EditorPlayer {
-  if (player.missions?.length !== 128 || !player.tasks.length && player.missions.every(byte => byte === 0)) return player;
-  return { ...player, missions: Array(128).fill(0), tasks: [] };
+  if (player.missions?.length !== 128 || player.missionEdits?.resetAll && !player.tasks.length && player.missions.every(byte => byte === 0)) return player;
+  return markMissionEdits({ ...player, missions: Array(128).fill(0), tasks: [] }, { resetAll: true });
 }

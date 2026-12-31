@@ -311,7 +311,10 @@ export function EditorMissions({
   const [query, setQuery] = useState(''),
     [mode, setMode] = useState('all'),
     [type, setType] = useState('all');
-  const missions = data.catalog.missions.filter(m => (m.name.toLowerCase().includes(query.toLowerCase()) || String(m.id) === query) && (mode === 'all' || maskBit(player.missions, m.id - 1) === (mode === 'completed')) && (type === 'all' || missionKind(m) === type));
+  const missions = data.catalog.missions.filter(m => (m.name.toLowerCase().includes(query.toLowerCase()) || String(m.id) === query) && (mode === 'all' || maskBit(player.missions, m.id - 1) === (mode === 'completed')) && (type === 'all' || missionKind(m) === type))
+    .sort((a, b) => a.level - b.level
+      || missionSlotGroups.findIndex(group => group.kind === missionKind(a)) - missionSlotGroups.findIndex(group => group.kind === missionKind(b))
+      || a.name.localeCompare(b.name) || a.id - b.id);
   const complete = (id: number, value: boolean) => {
     if (!player.missions || player.missions.length !== 128) return;
     const m = data.catalog.missions.find(v => v.id === id)!;

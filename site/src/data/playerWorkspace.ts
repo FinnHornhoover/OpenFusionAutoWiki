@@ -1,7 +1,8 @@
 import { ignKey } from './inventoryCharacters';
 import type { CharacterRoster } from './characterRoster';
-import { applyNanoLevelRules, completeNanoRewards, newEditorPlayer, playerName, type EditorPlayer, type EditorSnapshot } from './playerEditor';
+import { applyNanoLevelRules, completeNanoRewards, emptyMissionEdits, newEditorPlayer, playerName, type EditorPlayer, type EditorSnapshot } from './playerEditor';
 import { editorSpawn, type PlayerEditorData } from './playerEditorCatalog';
+import { prepareMissionExport } from './playerMissionEdits';
 
 export type PortablePlayer = Omit<EditorPlayer, 'id' | 'profile' | 'friends' | 'blocks'> & {
   profile: Omit<EditorPlayer['profile'], 'AccountID' | 'Slot'>;
@@ -12,7 +13,7 @@ export interface PlayerWorkspace { selected: string; players: Record<string, Por
 export function portablePlayer(player: EditorPlayer, names: ReadonlyMap<number, string>): PortablePlayer {
   const { id: _id, profile, friends, blocks, ...values } = structuredClone(player);
   const { AccountID: _account, Slot: _slot, ...fields } = profile;
-  return { ...values, profile: { ...fields, PayZoneFlag: 1 }, friends: friends.flatMap(id => names.has(id) ? [names.get(id)!] : []), blocks: blocks.flatMap(id => names.has(id) ? [names.get(id)!] : []) };
+  return { ...values, missionEdits: values.missionEdits ?? emptyMissionEdits(), profile: { ...fields, PayZoneFlag: 1 }, friends: friends.flatMap(id => names.has(id) ? [names.get(id)!] : []), blocks: blocks.flatMap(id => names.has(id) ? [names.get(id)!] : []) };
 }
 export function setPortableName(player: PortablePlayer, name: string): PortablePlayer {
   if (playerName({ profile: player.profile } as EditorPlayer) === name) return player;
@@ -50,20 +51,23 @@ export function databasePlayerDocument(player: EditorPlayer, snapshot: EditorSna
 export function preparePlayerExport(document: PortablePlayer, target: EditorPlayer, data: PlayerEditorData): { player: EditorPlayer; warnings: string[] } {
   const warnings: string[] = [];
   const usedRaces = new Set<string>();
+  const missionState = prepareMissionExport(document, target, data.catalog);
+  warnings.push(...missionState.warnings);
+  // Readable unlock lists cover only controls exposed by the editor. Preserve
+  // destination registration bits outside those controls; null means preserve.
+  const routes = data.transport.filter(route => route.id > 0 && route.id <= (route.kind === 'skyway' ? 127 : 31));
+  const warpMask = routes.filter(route => route.kind !== 'skyway').reduce((mask, route) => mask | 1n << BigInt(route.id - 1), 0n);
+  const warp = BigInt(document.profile.WarpLocationFlag) & warpMask | BigInt(target.profile.WarpLocationFlag) & (0xffffffffn ^ warpMask);
+  const skyways = document.skyways === null ? target.skyways : Array.from({ length: 16 }, (_, index) => {
+    const mask = routes.filter(route => route.kind === 'skyway' && ((route.id - 1) >> 3) === index).reduce((mask, route) => mask | 1 << (route.id - 1 & 7), 0);
+    return document.skyways![index] & mask | (target.skyways?.[index] ?? 0) & (255 ^ mask);
+  });
   const player: EditorPlayer = { ...structuredClone(document), id: target.id, hints: target.hints,
-    profile: { ...document.profile, PayZoneFlag: 1, FirstName: target.profile.FirstName, LastName: target.profile.LastName, AccountID: target.profile.AccountID, Slot: target.profile.Slot },
+    appearance: document.appearance ?? target.appearance, missions: missionState.missions, tasks: missionState.tasks, skyways,
+    profile: { ...document.profile, WarpLocationFlag: String(warp), BankOwnership: Number(document.profile.BankOwnership) & 15 | Number(target.profile.BankOwnership) & ~15,
+      PayZoneFlag: 1, FirstName: target.profile.FirstName, LastName: target.profile.LastName, AccountID: target.profile.AccountID, Slot: target.profile.Slot },
     friends: [...target.friends], blocks: [...target.blocks],
     nanos: document.nanos.map(n => ({ id: n.id, skill: n.skill, stamina: target.nanos.find(v => v.id === n.id)?.stamina ?? 150 })),
-    tasks: document.tasks.flatMap((task, index) => {
-      // A mission explicitly started in the editor is a restart, even if its counters
-      // happen to match the database. Keep that distinction for quest-item cleanup.
-      const existing = task.key.startsWith('new:') ? undefined : target.tasks.find(t => t.task === task.task && JSON.stringify(t.counters) === JSON.stringify(task.counters));
-      if (existing) return [existing];
-      const mission = data.catalog.missions.find(m => m.tasks.includes(task.task));
-      if (!mission?.task) { warnings.push(`Task ${task.task}: unknown mission; excluded.`); return []; }
-      if (mission.task !== task.task || JSON.stringify(mission.counters) !== JSON.stringify(task.counters)) warnings.push(`${mission.name}: active mission restarted at its start task.`);
-      return [{ key: `new-task-${index}`, task: mission.task, counters: [...mission.counters] }];
-    }),
     races: document.races.map((race, index) => {
       const { key: _key, ...fields } = race;
       const existing = target.races.find(r => !usedRaces.has(r.key) && (['course', 'score', 'rings', 'time', 'timestamp'] as const).every(f => r[f] === fields[f]));

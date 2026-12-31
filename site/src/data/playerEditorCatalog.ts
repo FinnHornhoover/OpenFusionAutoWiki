@@ -1,4 +1,4 @@
-import type { Area, CodeIndexEntry, InfectedZone, Mission, MissionIndexEntry, Nano } from './types';
+import type { Area, CodeIndexEntry, InfectedZone, Mission, MissionIndexEntry, Nano, PlayerStatsRow } from './types';
 import type { EditorCatalog, EditorMission } from './playerEditor';
 import { loadChunk } from './useEntity';
 export interface EditorPosition {
@@ -10,6 +10,7 @@ export interface EditorPosition {
 }
 export interface PlayerEditorData {
   catalog: EditorCatalog;
+  playerStats: PlayerStatsRow[];
   nanos: Nano[];
   codes: CodeIndexEntry[];
   racingCourses: InfectedZone[];
@@ -27,7 +28,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
     if (!response.ok) throw new Error(`Could not load ${path}.`);
     return response.json();
   };
-  const [index, nanos, areaBucket, courseBucket, codes] = await Promise.all([get<MissionIndexEntry[]>('index/missions.json'), loadChunk(build, 'nanos', 0), loadChunk(build, 'areas', 0), loadChunk(build, 'infected-zones', 0), get<CodeIndexEntry[]>('index/codes.json')]);
+  const [index, nanos, areaBucket, courseBucket, codes, playerStats] = await Promise.all([get<MissionIndexEntry[]>('index/missions.json'), loadChunk(build, 'nanos', 0), loadChunk(build, 'areas', 0), loadChunk(build, 'infected-zones', 0), get<CodeIndexEntry[]>('index/codes.json'), get<PlayerStatsRow[]>('index/player-stats.json')]);
   const courses = (Object.values(courseBucket) as InfectedZone[]).sort((a, b) => a.name.localeCompare(b.name));
   const chunks = await Promise.all([...new Set(index.map(m => Math.floor(m.id / 250)))].map(c => loadChunk(build, 'missions', c)));
   const missions = chunks.flatMap(c => Object.values(c) as Mission[]);
@@ -79,6 +80,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
     } else entry.task = 0;
   } else for (const entry of entries) entry.task = 0; // Never guess a canonical task/counter array from display-only data.
   return {
+    playerStats,
     catalog: {
       courses: courses.filter(c => c.inGame).map(c => ({
         id: c.id,

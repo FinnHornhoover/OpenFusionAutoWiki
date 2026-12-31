@@ -7,7 +7,7 @@ import { ignKey } from '../data/inventoryCharacters';
 import { playerName, supportsBoosters, type EditorSnapshot } from '../data/playerEditor';
 import { PlayerDatabaseClient } from '../data/playerDatabaseClient';
 import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEditorCatalog';
-import { importPlayerCsv, playerCsv } from '../data/playerCsv';
+import { importPlayerJson, playerJson } from '../data/playerJson';
 import { databasePlayerDocument, preparePlayerExport, type PortablePlayer } from '../data/playerWorkspace';
 import { convertPlayer } from '../data/playerTransfer';
 import { useManifest } from '../data/useManifest';
@@ -20,7 +20,7 @@ interface Props {
 }
 export default function PlayerTransferDialog({ mode, build, opener, data, characters, onImport, onCancel }: Props) {
   const { manifest } = useManifest();
-  const [format, setFormat] = useState<'csv' | 'database'>('csv'), [file, setFile] = useState<File | null>(null);
+  const [format, setFormat] = useState<'json' | 'database'>('json'), [file, setFile] = useState<File | null>(null);
   const [snapshot, setSnapshot] = useState<EditorSnapshot | null>(null), [sourceBuild, setSourceBuild] = useState(build);
   const [selected, setSelected] = useState<string[]>([]), [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState('');
@@ -49,20 +49,20 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
   const prepared = exports.map(m => ({ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], data) }));
   const warnings = prepared.flatMap(p => p.warnings.map(w => `${p.name}: ${w}`));
   const count = mode === 'export' ? exports.length : selected.length;
-  const ready = !busy && !loading && (format === 'csv' ? mode === 'export' || Boolean(file) : Boolean(snapshot && count));
+  const ready = !busy && !loading && (format === 'json' ? mode === 'export' || Boolean(file) : Boolean(snapshot && count));
   const toggle = (id: string) => setSelected(previous => previous.includes(id) ? previous.filter(v => v !== id) : [...previous, id]);
   const run = async () => {
     if (!ready) return;
     setBusy(true); setError('');
     try {
-      if (format === 'csv') {
+      if (format === 'json') {
         if (mode === 'import') {
-          if (file!.size > 5 * 1024 * 1024) throw new Error('CSV must be smaller than 5 MB.');
-          const imported = importPlayerCsv(await file!.text(), build);
-          if (alive.current) onImport(imported, `Imported ${imported.length} ${imported.length === 1 ? 'character' : 'characters'} from CSV.`);
+          if (file!.size > 5 * 1024 * 1024) throw new Error('JSON must be smaller than 5 MB.');
+          const imported = importPlayerJson(await file!.text(), build, data);
+          if (alive.current) onImport(imported, `Imported ${imported.length} ${imported.length === 1 ? 'character' : 'characters'} from JSON.`);
         } else {
-          const url = URL.createObjectURL(new Blob([playerCsv(build, characters)], { type: 'text/csv;charset=utf-8' }));
-          const link = document.createElement('a'); link.href = url; link.download = `${build}-players.csv`; document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          const url = URL.createObjectURL(new Blob([playerJson(build, characters, data)], { type: 'application/json;charset=utf-8' }));
+          const link = document.createElement('a'); link.href = url; link.download = `${build}-players.json`; document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
       } else if (mode === 'import') {
         const foreign = sourceBuild !== build;
@@ -97,8 +97,8 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
   return <PlannerDialog title={`${mode === 'import' ? 'Import' : 'Export'} characters`} opener={opener} busy={busy || loading} onClose={onCancel} className="planner-transfer-dialog player-editor-dialog">
     <form onSubmit={event => { event.preventDefault(); void run(); }}>
       <fieldset disabled={busy || loading} className="planner-transfer-fields">
-        <label>Format<select className="styled-select" value={format} onChange={event => { reset(); setFormat(event.target.value as typeof format); }}><option value="csv">CSV</option><option value="database">Local Server Database</option></select></label>
-        {format === 'csv' ? mode === 'import' && <label>CSV file<input type="file" accept=".csv,text/csv" aria-label="Import player CSV" onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); }} /></label> : <>
+        <label>Format<select className="styled-select" value={format} onChange={event => { reset(); setFormat(event.target.value as typeof format); }}><option value="json">JSON</option><option value="database">Local Server Database</option></select></label>
+        {format === 'json' ? mode === 'import' && <label>JSON file<input type="file" accept=".json,application/json" aria-label="Import player JSON" onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); }} /></label> : <>
           {mode === 'import' ? <small className="planner-database-note">Make sure your server is stopped.</small> : <ol className="planner-database-note planner-database-instructions"><li>Make sure your server is stopped.</li><li>Back up your database.db.</li><li>Select your database.db and the matching characters to export.</li><li>Export and save over your database.db, or replace it with the downloaded file.</li></ol>}
           <DatabaseFilePicker build={build} label="Database file" disabled={busy || loading} remember={false} autoLoad={!snapshot} onSelect={loadDatabase} />
           {loading && <p role="status">Opening database…</p>}

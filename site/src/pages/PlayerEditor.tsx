@@ -8,10 +8,11 @@ import { PlannerButton, PlannerHistoryControls, PlannerTransferControls } from '
 import { EditorAppearance, EditorBoosters, EditorMissions, EditorNanos, EditorPosition, EditorProfile, EditorRecords, EditorUnlocks } from '../components/PlayerEditorControls';
 import { addRosterCharacter, deleteRosterCharacter, mergeRosterNames, readCharacterRoster, renameRosterCharacter, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
 import { ignKey } from '../data/inventoryCharacters';
-import { applyNanoLevelRules, completeNanoRewards, type EditorPlayer } from '../data/playerEditor';
+import { applyNanoLevelRules, completeNanoRewards, markMissionEdits, type EditorPlayer } from '../data/playerEditor';
+import { trackMissionChanges } from '../data/playerMissionEdits';
 import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEditorCatalog';
 import { portablePlayer, reconcilePlayerWorkspace, setPortableName, workspacePlayer, type PlayerWorkspace, type PortablePlayer } from '../data/playerWorkspace';
-import { validatePortablePlayer } from '../data/playerCsv';
+import { validatePortablePlayer } from '../data/playerValidation';
 import type { PlayerStatsRow } from '../data/types';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { useIndex } from '../data/useIndex';
@@ -100,7 +101,10 @@ function Editor({ build }: { build: string }) {
       const granted = levelChanged && data.catalog.nanos.some(n => n.mandatory) ? next.nanos.map(n => n.id) : next.nanos.filter(n => !active.nanos.some(v => v.id === n.id)).map(n => n.id);
       if (granted.some(id => data.catalog.nanos.some(n => n.id === id && n.missions.length)) && next.missions?.length !== 128) { setError('The mission completion data has an unsupported format; Nano reward completion cannot be synchronized.'); return; }
       next = completeNanoRewards(next, granted, data.catalog);
+      const rewardedMissions = data.catalog.nanos.filter(nano => granted.includes(nano.id)).flatMap(nano => nano.missions).filter(id => id >= 1 && id <= 1024);
+      if (rewardedMissions.length) next = markMissionEdits(next, { completionIds: rewardedMissions, activeIds: rewardedMissions.filter(id => data.catalog.missions.some(mission => mission.id === id)) });
     }
+    next = trackMissionChanges(active, next, data.catalog);
     const after = portablePlayer(next, new Map(names.map((name, index) => [index + 1, name])));
     if (JSON.stringify(document) === JSON.stringify(after)) return;
     setPast(previous => [...previous.slice(-99), { id: activeName.id, before: document, after }]); setFuture([]);

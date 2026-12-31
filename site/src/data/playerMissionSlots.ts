@@ -18,7 +18,7 @@ export function activeMissionSlots(tasks: readonly EditorTask[], catalog: Editor
 }
 export function canStartMission(player: EditorPlayer, mission: EditorMission, slots: MissionSlots): boolean {
   const group = missionSlotGroups.find(group => group.kind === missionKind(mission))!;
-  return Boolean(mission.task) && !maskBit(player.missions, mission.id - 1)
+  return player.missions?.length === 128 && Boolean(mission.task) && !maskBit(player.missions, mission.id - 1)
     && mission.level <= Number(player.profile.Level) && player.tasks.length < 6
     && slots[group.kind].length < group.capacity
     && !player.tasks.some(task => mission.tasks.includes(task.task));
