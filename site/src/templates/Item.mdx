@@ -1,6 +1,7 @@
 import AmbiguityLink from '../components/AmbiguityLink';
 import ModelPreview from '../components/ModelPreview';
 import Currency from '../components/Currency';
+import CraftingDropdown from '../components/CraftingDropdown';
 import { Link } from 'react-router-dom';
 
 import Dropdown from '../components/Dropdown';
@@ -118,6 +119,11 @@ import { formatDurationSeconds } from '../data/formatTime';
   ];
   return (
     <>
+      <CraftingDropdown recipes={[
+        ...props.data.sources.filter((s) => s.kind === 'crafting').map((s) => s.recipe),
+        ...(props.data.craftingUses ?? []),
+      ]} currentItemId={props.data.id} />
+
       {characterCreationSources.length > 0 && (
         <Dropdown summary="Character creation" open>
           <ul className="ref-list">

@@ -3,13 +3,14 @@ import { Link, useParams } from 'react-router-dom';
 import ErrorState from '../components/ErrorState';
 import PlayerProse from '../content/PlayerProse';
 import { ENTITY_TITLES } from '../data/entityTitles';
-import type { AreaIndexEntry, CodeIndexEntry, InfectedZoneIndexEntry, InstanceIndexEntry, ItemIndexEntry, ItemSetIndexEntry, MissionIndexEntry, MobIndexEntry, NanoIndexEntry, NpcIndexEntry } from '../data/types';
+import type { AreaIndexEntry, CodeIndexEntry, CraftingRecipe, InfectedZoneIndexEntry, InstanceIndexEntry, ItemIndexEntry, ItemSetIndexEntry, MissionIndexEntry, MobIndexEntry, NanoIndexEntry, NpcIndexEntry } from '../data/types';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { useBuildMeta } from '../data/useBuildMeta';
 import { TITLE_SEPARATOR, useDocumentTitle } from '../data/useDocumentTitle';
 import { useIndex } from '../data/useIndex';
 import AreaIndex from './index/AreaIndex';
 import CodeIndex from './index/CodeIndex';
+import CraftingIndex from './index/CraftingIndex';
 import InfectedZoneIndex from './index/InfectedZoneIndex';
 import InstanceIndex from './index/InstanceIndex';
 import ItemIndex from './index/ItemIndex';
@@ -24,7 +25,7 @@ export default function EntityIndex() {
   const entry = useBuildEntry(build);
   const meta = useBuildMeta(build);
   const supported = meta?.builtTypes?.includes(type ?? '') ?? false;
-  const { rows, loading, error } = useIndex<MissionIndexEntry | NpcIndexEntry | ItemIndexEntry | ItemSetIndexEntry | CodeIndexEntry | MobIndexEntry | AreaIndexEntry | InstanceIndexEntry | InfectedZoneIndexEntry | NanoIndexEntry>(
+  const { rows, loading, error } = useIndex<CraftingRecipe | MissionIndexEntry | NpcIndexEntry | ItemIndexEntry | ItemSetIndexEntry | CodeIndexEntry | MobIndexEntry | AreaIndexEntry | InstanceIndexEntry | InfectedZoneIndexEntry | NanoIndexEntry>(
     supported ? build : undefined,
     supported ? type : undefined,
   );
@@ -68,6 +69,9 @@ export default function EntityIndex() {
     }
     if (type === 'item-sets') {
       return <ItemSetIndex build={build} rows={(rows ?? []) as ItemSetIndexEntry[]} loading={loading} />;
+    }
+    if (type === 'crafting') {
+      return <CraftingIndex rows={(rows ?? []) as CraftingRecipe[]} loading={loading} />;
     }
     if (type === 'codes') {
       return <CodeIndex build={build} rows={(rows ?? []) as CodeIndexEntry[]} loading={loading} />;

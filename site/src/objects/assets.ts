@@ -4,6 +4,7 @@ import { dress, type Dressing } from 'ff-three/materials';
 import type { Color, ModelPart, PreviewVariant } from '../../../shared/objects';
 import { dressEffectAlpha, dressFusionMatter, repairCharacterLayers, repairWrenchAlpha } from './materials';
 import { dressVfx } from './effect-material';
+import { dressToonFlipbook } from './toon-flipbook';
 
 export interface NodeDef {
   name?: string;
@@ -152,6 +153,7 @@ export async function dressModel(model: LoadedModel, part: ModelPart, variant: P
     sources.forEach((source) => source.dispose());
   });
   model.dressing = await dress(model.gltf.scene, model.gltf.parser, { env });
+  dressToonFlipbook(model.dressing, env);
   dressFusionMatter(model.dressing, env);
   repairWrenchAlpha(model.dressing);
   await dressVfx(model.dressing, model.gltf.parser, env);

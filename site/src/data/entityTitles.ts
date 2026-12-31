@@ -7,6 +7,7 @@ export const ENTITY_TITLES: Record<string, string> = {
   items: 'Items',
   'item-sets': 'Item Sets',
   codes: 'Codes',
+  crafting: 'Crafting',
   areas: 'Areas',
   instances: 'Instances',
   'infected-zones': 'Infected Zones',

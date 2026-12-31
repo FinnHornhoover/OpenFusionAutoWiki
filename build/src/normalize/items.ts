@@ -2,12 +2,14 @@ import AdmZip from 'adm-zip';
 
 import { chunkOf, writeChunks, writeIndex } from '../chunk.js';
 import { iconFor, infectedZoneName, itemChunkKey, itemRef, missionRef, monsterRef, npcRef } from './refs.js';
+import { readCraftingRecipes } from './crafting.js';
 import { slugify } from './slug.js';
 import type {
   Item,
   ItemIndexEntry,
   CrateDrop,
   ItemSource,
+  CraftingRecipe,
   MobDrop,
   Ref,
 } from './types.js';
@@ -383,6 +385,7 @@ function sourceDedupKey(s: ItemSource): string {
     case 'character-creation': return `character-creation:${s.genderId}`;
     case 'racing': return `racing:${s.infectedZone?.id ?? 0}:${s.areaZone}:${s.requiredScore}`;
     case 'code': return `code:${s.code}`;
+    case 'crafting': return `crafting:${s.recipe.id}`;
     case 'event': return `event:${s.eventId}:${s.boyOdds}:${s.girlOdds}`;
   }
 }
@@ -448,6 +451,7 @@ function normalizeItem(
     weaponType: raw.WeaponType ?? '',
 
     sources,
+    craftingUses: [],
     crateDrops,
     containingCrates,
   };
@@ -553,13 +557,37 @@ export async function normalizeItems(
     }
   }
 
+  // Use the visible recipes for crafting sources as well as the list page.
+  const craftingByItem = new Map<string, ItemSource[]>();
+  const craftingUsesByItem = new Map<string, CraftingRecipe[]>();
+  for (const recipe of readCraftingRecipes(zip, iconMap)) {
+    const inputs = new Set(recipe.inputs.flatMap(input => input.item ? [String(input.item.id)] : []));
+    for (const id of inputs) {
+      const recipes = craftingUsesByItem.get(id) ?? [];
+      recipes.push(recipe);
+      craftingUsesByItem.set(id, recipes);
+    }
+    const outputs = new Set(recipe.outputs.flatMap(output => {
+      const ref = output.appearance ?? output.item;
+      return ref ? [String(ref.id)] : [];
+    }));
+    for (const id of outputs) {
+      const sources = craftingByItem.get(id) ?? [];
+      sources.push({ kind: 'crafting', recipe });
+      craftingByItem.set(id, sources);
+    }
+  }
+
   const items: Item[] = Object.values(rawItems).map((raw) => {
     const key = `${raw.TypeID}::${raw.ItemID}`;
     const sources = sourcesByKey.get(key) ?? [];
     const crateDrops = crateDropsByKey.get(key) ?? [];
     const containingCrates = containingCratesByKey.get(key) ?? [];
     const playerPrice = playerPrices.get(standardizeItemName(raw.Name)) ?? 0;
-    return normalizeItem(raw, sources, crateDrops, containingCrates, iconMap, instanceNames, playerPrice, eggRespawns);
+    const item = normalizeItem(raw, sources, crateDrops, containingCrates, iconMap, instanceNames, playerPrice, eggRespawns);
+    item.sources.push(...craftingByItem.get(item.id) ?? []);
+    item.craftingUses = craftingUsesByItem.get(item.id) ?? [];
+    return item;
   });
 
   // Sort: by typeId then itemId for deterministic output.

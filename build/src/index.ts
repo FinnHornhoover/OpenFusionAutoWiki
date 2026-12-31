@@ -9,6 +9,7 @@ import { dedupeIcons } from './icons.js';
 import { slugForZip, writeManifest } from './manifest.js';
 import { downloadMinimap } from './minimap.js';
 import { normalizeAreas } from './normalize/areas.js';
+import { normalizeCrafting } from './normalize/crafting.js';
 import { normalizeCodes } from './normalize/codes.js';
 import { normalizeCombinations } from './normalize/combinations.js';
 import { buildInstanceNameIndex } from './normalize/instanceLookup.js';
@@ -135,6 +136,7 @@ async function main(): Promise<void> {
     totalItemSources += it.sourceCount;
     const combinationsAvailable = await normalizeCombinations(d.path, slug);
 
+    const crafting = await normalizeCrafting(d.path, slug, iconMap);
     const co = await normalizeCodes(d.path, slug, iconMap);
     totalCodes += co.count;
     totalCodeChunks += co.chunks;
@@ -173,8 +175,8 @@ async function main(): Promise<void> {
     totalSearchRows += search.count;
     totalSearchBytes += search.bytes;
 
-    await writeBuildMeta(slug, ['missions', 'npcs', 'items', 'item-sets', 'codes', 'monsters', 'areas', 'instances', 'infected-zones', 'nanos', 'player-stats', ...(combinationsAvailable ? ['combinations'] : [])]);
-    log.info(`${slug.padEnd(46)} missions=${m.count} npcs=${n.count} items=${it.count} codes=${co.count} mobs=${mb.count} areas=${ar.count} instances=${ins.count} infectedZones=${iz.count} nanos=${na.count} playerStats=${ps.count} itemSets=${itemSets.count} setItems=${itemSets.itemCount} search=${search.count}`);
+    await writeBuildMeta(slug, ['missions', 'npcs', 'items', 'item-sets', 'crafting', 'codes', 'monsters', 'areas', 'instances', 'infected-zones', 'nanos', 'player-stats', ...(combinationsAvailable ? ['combinations'] : [])]);
+    log.info(`${slug.padEnd(46)} missions=${m.count} npcs=${n.count} items=${it.count} crafting=${crafting.count} codes=${co.count} mobs=${mb.count} areas=${ar.count} instances=${ins.count} infectedZones=${iz.count} nanos=${na.count} playerStats=${ps.count} itemSets=${itemSets.count} setItems=${itemSets.itemCount} search=${search.count}`);
   }
   log.done(`missions: ${totalMissions} → ${totalMissionChunks} chunks`);
   log.done(`npcs: ${totalNpcs} → ${totalNpcChunks} chunks; ${totalLinkedNpcs} link to missions; ${totalVendors} vendors`);

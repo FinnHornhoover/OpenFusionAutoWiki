@@ -262,8 +262,30 @@ export interface DropChance {
   girlOdds: string;
 }
 
+/** Item requirements and outputs, retaining wildcard and appearance information. */
+export interface CraftingIngredient {
+  slot: number;
+  typeId: number;
+  itemId: number;
+  type: string;
+  option: number;
+  quantity: number;
+  quantityMode: string;
+  action: string;
+  item: Ref | null;
+  appearance: Ref | null;
+}
+
+export interface CraftingRecipe {
+  id: number;
+  name: string;
+  inputs: CraftingIngredient[];
+  outputs: CraftingIngredient[];
+}
+
 /** One place an item can be obtained — discriminated by `kind`. */
 export type ItemSource =
+  | { kind: 'crafting'; recipe: CraftingRecipe }
   | ({
       kind: 'mob';
       mob: Ref;
@@ -375,6 +397,7 @@ export interface Item {
   weaponType: string;
 
   sources: ItemSource[];
+  craftingUses: CraftingRecipe[];
   crateDrops: CrateDrop[];
   containingCrates: CrateDrop[];
 }

@@ -1,0 +1,27 @@
+.crafting-recipe { min-width: 0; }
+.crafting-recipe-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem .75rem; margin-bottom: .75rem; overflow-wrap: anywhere; }
+.crafting-flow { --crafting-caption-height: 1.25rem; --crafting-link-padding: 0px; display: flex; align-items: flex-start; gap: .75rem; }
+.crafting-items { display: flex; align-items: start; justify-content: center; gap: .5rem; min-width: 0; }
+.crafting-ingredient { flex: 0 1 112px; display: flex; flex-direction: column; align-items: center; gap: .25rem; width: 112px; min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.crafting-action { height: var(--crafting-caption-height); line-height: var(--crafting-caption-height); font-size: .8rem; white-space: nowrap; }
+.crafting-ingredient .entity-link { min-width: 0; max-width: 100%; }
+.crafting-ingredient .entity-link-body { flex-direction: column; align-items: center; gap: .25rem; }
+.crafting-ingredient .entity-link-name { font-size: .85rem; line-height: 1.2; }
+.crafting-operator { display: grid; place-items: center; flex-shrink: 0; height: 64px; margin-top: calc(var(--crafting-caption-height) + .25rem + var(--crafting-link-padding)); color: var(--color-accent); }
+.crafting-operator svg { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.crafting-plus { width: 20px; }
+.crafting-plus svg { width: 20px; height: 20px; }
+.crafting-arrow { width: 40px; }
+.crafting-arrow svg { width: 40px; height: 32px; filter: drop-shadow(0 0 4px #00eaff55); }
+.crafting-index-table { width: 100%; table-layout: fixed; }
+.crafting-index-table tr[id] { scroll-margin-top: 5rem; }
+.crafting-index-table tr:target { background: var(--color-bg-subtle); outline: 1px solid var(--color-accent); outline-offset: -1px; }
+.item-group-cards .crafting-flow { --crafting-link-padding: var(--space-2); }
+.item-group-cards .crafting-ingredient { flex-basis: 96px; width: 96px; }
+.crafting-ingredient > .item-group-item { display: flex; align-items: stretch; justify-content: center; width: 100%; max-width: 100%; }
+@media (max-width: 600px) {
+  .crafting-flow { flex-direction: column; align-items: stretch; gap: .5rem; }
+  .crafting-arrow { align-self: center; height: 40px; margin-top: 0; }
+  .crafting-arrow svg { transform: rotate(90deg); }
+  .crafting-ingredient { flex-basis: 104px; width: 104px; }
+}

@@ -16,6 +16,7 @@ const INFORMATION_LINKS = [
   { type: 'instances', label: 'Instances' },
   { type: 'infected-zones', label: 'Infected Zones' },
   { type: 'nanos', label: 'Nanos' },
+  { type: 'crafting', label: 'Crafting' },
 ];
 
 const TOOL_LINKS = [
@@ -43,7 +44,7 @@ export default function BuildHome() {
       {NAV_SECTIONS.map((section) => <section key={section.id} aria-labelledby={`build-${section.id}-title`}>
         <h2 id={`build-${section.id}-title`}>{section.label}</h2>
         <ul className="home-link-list build-nav-list">
-          {section.links.map(({ type, label }) => (
+          {section.links.filter(({ type }) => type !== 'crafting' || build === 'retrobution').map(({ type, label }) => (
             <li key={type}>
               <Link className="home-link-card" to={`/${build}/${type}`}>
                 <span className="home-link-title">{label}</span>

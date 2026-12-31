@@ -11,6 +11,7 @@ export const ITEM_SOURCE_CATEGORIES: readonly { id: string; label: string; kinds
   { id: 'egg', label: 'Egg', kinds: ['egg'] },
   { id: 'racing', label: 'Racing', kinds: ['racing'] },
   { id: 'code', label: 'Code', kinds: ['code'] },
+  { id: 'crafting', label: 'Crafting', kinds: ['crafting'] },
   { id: 'event', label: 'Event', kinds: ['event'] },
   { id: 'character-creation', label: 'Starter', kinds: ['character-creation'] },
 ];

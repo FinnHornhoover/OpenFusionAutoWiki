@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 
 import type { ItemIndexEntry, ItemSet } from '../data/types';
 import { canonicalRoute, useRouteMap } from '../data/routeMap';
 import { useIndex } from '../data/useIndex';
-import Dropdown from './Dropdown';
-import EntityLink from './EntityLink';
-import Icon from './Icon';
+import ItemGroupDropdown, { ItemGroupItem } from './ItemGroupDropdown';
 
 const itemSetCache = new Map<string, Promise<Record<string, ItemSet>>>();
 
@@ -145,41 +143,15 @@ export default function SimilarItems({ current }: SimilarItemsProps) {
 
   if (loading || !sets || groups.length === 0) return null;
 
-  return (
-    <Dropdown summary={`Similar items (${uniqueCount})`} className="similar-items-dropdown" open={groups.length <= 3}>
-      <div className="similar-items-wrap">
-        <table className="location-table source-table similar-items-table">
-          <tbody>
-            {groups.map((group) => (
-              <tr key={group.key}>
-                <td>
-                  {group.isSet && group.setId && build ? (
-                    <Link className="similar-items-source-title similar-items-source-link" to={`/${build}/item-sets/${canonicalRoute(itemSetRoutes, group.setId)}`}>{group.title}</Link>
-                  ) : (
-                    <strong className="similar-items-source-title">{group.title}</strong>
-                  )}
-                  <div className="similar-items-grid">
-                    {group.items.map((item) => (
-                      item.id === current.id ? (
-                        <span key={item.id} className={['similar-items-current', 'entity-link', item.obtainable ? '' : 'similar-items-muted'].filter(Boolean).join(' ')} aria-current="page">
-                          <span className="entity-link-body">
-                            {item.icon ? <Icon src={item.icon} alt={item.name} size={64} className="icon-item" /> : null}
-                            <span className="entity-link-name">{item.name}</span>
-                          </span>
-                        </span>
-                      ) : (
-                        <span key={item.id} className={item.obtainable ? undefined : 'similar-items-muted'}>
-                          <EntityLink entity={{ type: 'item', id: item.id, name: item.name, icon: item.icon }} iconSize={64} />
-                        </span>
-                      )
-                    ))}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Dropdown>
-  );
+  return <ItemGroupDropdown summary={`Similar items (${uniqueCount})`} groups={groups.map(group => ({
+    key: group.key,
+    title: group.title,
+    href: group.isSet && group.setId && build ? `/${build}/item-sets/${canonicalRoute(itemSetRoutes, group.setId)}` : undefined,
+    content: <div className="similar-items-grid">{group.items.map(item => <ItemGroupItem
+      key={item.id}
+      entity={{ type: 'item', id: item.id, name: item.name, icon: item.icon }}
+      current={item.id === current.id}
+      muted={!item.obtainable}
+    />)}</div>,
+  }))} />;
 }

@@ -248,7 +248,28 @@ export interface DropChance {
   girlOdds: string;
 }
 
+export interface CraftingIngredient {
+  slot: number;
+  typeId: number;
+  itemId: number;
+  type: string;
+  option: number;
+  quantity: number;
+  quantityMode: string;
+  action: string;
+  item: Ref | null;
+  appearance: Ref | null;
+}
+
+export interface CraftingRecipe {
+  id: number;
+  name: string;
+  inputs: CraftingIngredient[];
+  outputs: CraftingIngredient[];
+}
+
 export type ItemSource =
+  | { kind: 'crafting'; recipe: CraftingRecipe }
   | ({ kind: 'mob'; mob: Ref; areaZone: string } & DropChance)
   | { kind: 'mission'; mission: Ref; npc: Ref | null; areaZone: string; selectionNeeded: boolean }
   | ({ kind: 'mission-crate'; mission: Ref; npc: Ref | null; areaZone: string; selectionNeeded: boolean } & DropChance)
@@ -303,6 +324,7 @@ export interface Item {
   weaponType: string;
 
   sources: ItemSource[];
+  craftingUses?: CraftingRecipe[];
   crateDrops: CrateDrop[];
   containingCrates: CrateDrop[];
 }

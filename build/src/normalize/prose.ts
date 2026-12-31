@@ -85,7 +85,7 @@ async function refreshProseMappings() {
 
 export async function writeListingProseMapping(build: string): Promise<number> {
   const files = await readdir(join(DATA_OUT, build, 'routes'));
-  const types = files.filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5)).sort();
+  const types = [...files.filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -5)), 'crafting'].sort();
   if (types.some((type) => !safeKey.test(type))) throw new Error('Invalid listing prose type.');
   const entries = Object.fromEntries(types.map((type) => [type, { general: type }]));
   const directory = join(DATA_OUT, build, 'prose');
