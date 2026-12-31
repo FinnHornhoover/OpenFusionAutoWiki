@@ -2,9 +2,6 @@ import { fetchRelease, type Release, type ReleaseAsset } from '../download.js';
 
 export interface SourceRecord {
   archive: string;
-  url?: string;
-  bytes?: number;
-  sha256?: string | null;
   revision?: number;
   fingerprint: string;
 }
@@ -23,12 +20,10 @@ export async function objectCatalog(tag: string): Promise<{ release: Release; in
   return { release, index: await response.json() as SourceIndex };
 }
 
-export function objectAsset(release: Release, record: SourceRecord | undefined, source: string): ReleaseAsset {
-  const asset = record?.url
-    ? { name: record.archive, size: record.bytes!, url: record.url, digest: record.sha256 ?? undefined }
-    : release.assets.find((asset) => asset.name.endsWith('.zip') && asset.name.split('_r')[0] === source);
+export function objectAsset(release: Release, name: string): ReleaseAsset {
+  const asset = release.assets.find((asset) => asset.name === name);
   if (!asset || !Number.isSafeInteger(asset.size) || asset.size <= 0) {
-    throw new Error(`${release.tagName}: missing object pack for ${source}`);
+    throw new Error(`${release.tagName}: missing object pack ${name}`);
   }
   return asset;
 }

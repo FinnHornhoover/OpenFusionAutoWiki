@@ -183,8 +183,9 @@ R2 stores browser assets only; missing assets rebuild affected caches. Local bui
 reuse the same disk cache. The first run populates it.
 
 Set `FFWIKI_REBUILD_PREVIEWS=true` to force compilation. Local `/objects` builds
-reuse previews only when their asset files exist locally. ObjectPacks catalogs
-can reference ZIPs in older releases; ZIP-only releases remain supported.
+reuse previews only when their asset files exist locally. ObjectPacks releases
+contain every nonfixed build ZIP with matching InfoPacks names. ZIP-only releases
+remain supported.
 
 Publication gzip-compresses GLB/BIN/JSON files when smaller and sets `Content-Encoding`.
 URLs and decoded bytes stay the same. Cached copies live in `.cache/objects/gzip-v1`;

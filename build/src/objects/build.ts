@@ -84,8 +84,9 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
     const canonical = downloaded.find((d) => slugForZip(d.asset.name) === source);
     const revision = Number(/_r(\d+)/.exec(canonical?.asset.name ?? builds[0].asset.name)?.[1]);
     const record = objects?.index?.builds[source];
-    if (record?.url && record.revision !== revision) throw new Error(`${source}: ObjectPacks catalog revision does not match FFInfoPacks`);
-    const asset = objects && objectAsset(objects.release, record, source);
+    if (record?.revision !== undefined && record.revision !== revision) throw new Error(`${source}: ObjectPacks catalog revision does not match FFInfoPacks`);
+    const archiveName = canonical?.asset.name ?? builds[0].asset.name.replace(/-fixed(?=_r)/, '');
+    const asset = objects && objectAsset(objects.release, archiveName);
     const identity = JSON.stringify([objects?.index?.format_version, record?.fingerprint ?? asset?.digest ?? asset?.url]);
     const pool = new AssetPool(POOL_DIR);
     let loaded: { pack: Pack; weapons: WeaponEffects; location: string } | undefined;
@@ -105,9 +106,10 @@ export async function buildPreviews(release: Release, downloaded: DownloadedAsse
         const location = local ? join(resolve(local), source) : (await downloadOne(asset!, packDirectory)).path;
         if (!existsSync(location)) { log.warn(`${source}: no local object pack; skipped`); break; }
         const pack = new Pack(location);
-        if (pack.manifest.build !== source || (!local && (record?.url
-          ? pack.manifest.format_version !== objects!.index!.format_version || pack.manifest.source_fingerprint !== record.fingerprint
-          : pack.manifest.revision !== revision))) {
+        if (pack.manifest.build !== source || (!local && (
+          (asset?.name === archiveName && pack.manifest.revision !== revision)
+          || (objects?.index && pack.manifest.format_version !== objects.index.format_version)
+          || (record && pack.manifest.source_fingerprint !== record.fingerprint)))) {
           throw new Error(`${source}: ObjectPacks identity does not match its catalog or FFInfoPacks`);
         }
         loaded = { pack, weapons: new WeaponEffects(pack, pool), location };
