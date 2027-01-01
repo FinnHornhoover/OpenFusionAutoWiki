@@ -287,7 +287,7 @@ export function EditorNanos({
     const owned = player.nanos.find(v => v.id === n.id), rule = data.catalog.nanos.find(v => v.id === n.id)!;
     const eligible = rule.level <= Number(player.profile.Level);
     return <div className="player-editor-nano" key={n.id} data-owned={Boolean(owned)} data-combat-type={n.nanoType}>
-      <input className="player-editor-nano-owned" type="checkbox" aria-label={`Own ${n.name}`} disabled={(!eligible || rule.available === false) && !owned || rule.mandatory && eligible && Boolean(owned)} checked={Boolean(owned)} onChange={e => onChange({ ...player,
+      <input className="player-editor-nano-owned" type="checkbox" aria-label={`Own ${n.name}`} disabled={rule.available === false && !owned || rule.mandatory && eligible && Boolean(owned)} checked={Boolean(owned)} onChange={e => onChange({ ...player,
         nanos: e.target.checked ? [...player.nanos, { id: n.id, skill: n.powers[0]?.skillId ?? 0, stamina: 150 }] : player.nanos.filter(v => v.id !== n.id)
       })} />
       <PlannerButton type="button" className="player-editor-nano-identity" disabled={!owned || !emptySlot} aria-label={`Equip ${n.name}${emptySlot ? ` in slot ${slots.indexOf(emptySlot) + 1}` : ' — choose an empty slot'}`} onClick={() => equip(n.id)}><Icon src={n.icon} size={40} /><span>{n.name}<small><span className="player-editor-nano-type">{n.nanoType}</span> / Lv {rule.level}{rule.mandatory ? ' / Required' : ''}</small>{owned && !n.powers.some(p => p.skillId === owned.skill) && <small>Imported power ({owned.skill})</small>}</span></PlannerButton>

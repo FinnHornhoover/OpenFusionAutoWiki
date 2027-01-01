@@ -44,7 +44,8 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
       tasks: m.tasks.map(t => t.id),
       counters: [0, 1, 2].map(i => task?.monsterRequirements[i]?.killCount ?? 0),
       nano: Boolean(m.rewards.nano),
-      level: m.level
+      level: m.level,
+      requiredMissions: m.requiredMissions.map(required => Number(required.id))
     };
   });
   const areas = Object.values(areaBucket) as Area[];

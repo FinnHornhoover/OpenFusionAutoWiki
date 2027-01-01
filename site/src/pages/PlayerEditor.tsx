@@ -8,7 +8,7 @@ import { PlannerButton, PlannerHistoryControls, PlannerTransferControls } from '
 import { EditorAppearance, EditorBoosters, EditorMissions, EditorNanos, EditorPosition, EditorProfile, EditorRecords, EditorUnlocks } from '../components/PlayerEditorControls';
 import { addRosterCharacter, deleteRosterCharacter, mergeRosterNames, readCharacterRoster, renameRosterCharacter, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
 import { ignKey } from '../data/inventoryCharacters';
-import { applyNanoLevelRules, completeNanoRewards, markMissionEdits, type EditorPlayer } from '../data/playerEditor';
+import { applyNanoProgression, completeNanoMissionPrerequisites, type EditorPlayer } from '../data/playerEditor';
 import { trackMissionChanges } from '../data/playerMissionEdits';
 import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEditorCatalog';
 import { portablePlayer, reconcilePlayerWorkspace, setPortableName, workspacePlayer, type PlayerWorkspace, type PortablePlayer } from '../data/playerWorkspace';
@@ -93,17 +93,12 @@ function Editor({ build }: { build: string }) {
   const active = document && activeName ? workspacePlayer(setPortableName(document, activeName.name), names.findIndex(n => ignKey(n) === ignKey(activeName.name)) + 1, names) : null;
   const change = (input: EditorPlayer) => {
     if (!active || !data || !activeName) return;
-    let next = applyPlayerProfileRules(input, stats.rows ?? []);
-    const levelChanged = next.profile.Level !== active.profile.Level;
-    const ownershipChanged = JSON.stringify(next.nanos.map(n => n.id)) !== JSON.stringify(active.nanos.map(n => n.id));
-    if (levelChanged || ownershipChanged) {
-      next = applyNanoLevelRules(next, data.catalog);
-      const granted = levelChanged && data.catalog.nanos.some(n => n.mandatory) ? next.nanos.map(n => n.id) : next.nanos.filter(n => !active.nanos.some(v => v.id === n.id)).map(n => n.id);
-      if (granted.some(id => data.catalog.nanos.some(n => n.id === id && n.missions.length)) && next.missions?.length !== 128) { setError('The mission completion data has an unsupported format; Nano reward completion cannot be synchronized.'); return; }
-      next = completeNanoRewards(next, granted, data.catalog);
-      const rewardedMissions = data.catalog.nanos.filter(nano => granted.includes(nano.id)).flatMap(nano => nano.missions).filter(id => id >= 1 && id <= 1024);
-      if (rewardedMissions.length) next = markMissionEdits(next, { completionIds: rewardedMissions, activeIds: rewardedMissions.filter(id => data.catalog.missions.some(mission => mission.id === id)) });
-    }
+    let next: EditorPlayer;
+    try { next = applyPlayerProfileRules(applyNanoProgression(active, input, data.catalog), stats.rows ?? []); }
+    catch (error) { setError(error instanceof Error ? error.message : 'Could not update Nano progression.'); return; }
+    const startedIds = next.tasks.filter(task => !active.tasks.some(old => old.key === task.key && old.task === task.task))
+      .flatMap(task => data.catalog.missions.filter(mission => mission.tasks.includes(task.task)).map(mission => mission.id));
+    next = completeNanoMissionPrerequisites(next, startedIds, data.catalog);
     next = trackMissionChanges(active, next, data.catalog);
     const after = portablePlayer(next, new Map(names.map((name, index) => [index + 1, name])));
     if (JSON.stringify(document) === JSON.stringify(after)) return;

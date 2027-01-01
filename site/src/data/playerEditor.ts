@@ -72,6 +72,7 @@ export interface EditorMission {
   counters: number[];
   nano: boolean;
   level: number;
+  requiredMissions?: number[];
 }
 export interface EditorCatalog {
   /** Quest item IDs touched by each raw task, including start/end/failure items. */
@@ -201,16 +202,68 @@ export function applyNanoLevelRules(player: EditorPlayer, catalog: EditorCatalog
     nanos
   };
 }
+
+/** Apply a settings edit in progression order: registration, level, Nanos, rewards. */
+export function applyNanoProgression(before: EditorPlayer, player: EditorPlayer, catalog: EditorCatalog): EditorPlayer {
+  const added = player.nanos.filter(n => !before.nanos.some(old => old.id === n.id));
+  const level = added.reduce((level, nano) => {
+    const spec = catalog.nanos.find(n => n.id === nano.id && n.available !== false);
+    return Math.max(level, spec?.level ?? level);
+  }, Number(player.profile.Level));
+  const levelChanged = level !== Number(before.profile.Level);
+  const ownershipChanged = added.length > 0 || before.nanos.some(n => !player.nanos.some(next => next.id === n.id));
+  if (!levelChanged && !ownershipChanged) return player;
+  const next = applyNanoLevelRules({ ...player, profile: { ...player.profile, Level: level } }, catalog);
+  const granted = levelChanged && catalog.nanos.some(n => n.mandatory) ? next.nanos.map(n => n.id)
+    : next.nanos.filter(n => !before.nanos.some(old => old.id === n.id)).map(n => n.id);
+  const removed = catalog.nanos.filter(n => n.mandatory && n.level > level && n.level <= Number(before.profile.Level)).map(n => n.id);
+  if (next.missions?.length !== 128 && catalog.nanos.some(n => (granted.includes(n.id) || removed.includes(n.id)) && n.missions.length)) {
+    throw new Error('The mission completion data has an unsupported format; Nano reward completion cannot be synchronized.');
+  }
+  return uncompleteNanoRewards(completeNanoRewards(next, granted, catalog), removed, catalog);
+}
+
 export function completeNanoRewards(player: EditorPlayer, nanoIds: number[], catalog: EditorCatalog): EditorPlayer {
+  return setMissionCompletion(player, catalog.nanos.filter(n => nanoIds.includes(n.id)).flatMap(n => n.missions), true, catalog);
+}
+
+export function uncompleteNanoRewards(player: EditorPlayer, nanoIds: number[], catalog: EditorCatalog): EditorPlayer {
+  return setMissionCompletion(player, catalog.nanos.filter(n => nanoIds.includes(n.id)).flatMap(n => n.missions), false, catalog);
+}
+
+/** Repair owned Nano prerequisites when explicitly starting a dependent mission. */
+export function completeNanoMissionPrerequisites(player: EditorPlayer, startedIds: number[], catalog: EditorCatalog): EditorPlayer {
+  if (!startedIds.length) return player;
+  const required = new Set<number>(), visited = new Set<number>();
+  const byId = new Map(catalog.missions.map(m => [m.id, m]));
+  const pending = [...startedIds];
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    for (const prerequisite of byId.get(id)?.requiredMissions ?? []) {
+      required.add(prerequisite);
+      pending.push(prerequisite);
+    }
+  }
+  const owned = new Set(player.nanos.map(n => n.id));
+  const rewards = catalog.nanos.filter(n => owned.has(n.id)).flatMap(n => n.missions);
+  return setMissionCompletion(player, rewards.filter(id => required.has(id) && !startedIds.includes(id)), true, catalog);
+}
+
+function setMissionCompletion(player: EditorPlayer, ids: number[], complete: boolean, catalog: EditorCatalog): EditorPlayer {
   let missions = player.missions;
-  const completed = new Set(catalog.nanos.filter(n => nanoIds.includes(n.id)).flatMap(n => n.missions));
-  if (missions?.length === 128) for (const id of completed) if (id > 0 && id <= 1024) missions = setMaskBit(missions, id - 1, true);
-  const tasks = player.tasks.filter(t => !catalog.missions.some(m => completed.has(m.id) && m.tasks.includes(t.task)));
-  return {
+  const affected = new Set(ids.filter(id => id > 0 && id <= 1024));
+  if (!affected.size || missions?.length !== 128) return player;
+  for (const id of affected) missions = setMaskBit(missions, id - 1, complete);
+  const tasks = complete ? player.tasks.filter(t => !catalog.missions.some(m => affected.has(m.id) && m.tasks.includes(t.task))) : player.tasks;
+  // Completion and export intent must travel together, including defaults and
+  // cross-build conversions that do not pass through the page's change handler.
+  return markMissionEdits({
     ...player,
     missions,
     tasks
-  };
+  }, { completionIds: [...affected], activeIds: complete ? [...affected].filter(id => catalog.missions.some(m => m.id === id)) : [] });
 }
 
 export function unlockEligibleNanos(player: EditorPlayer, catalog: EditorCatalog): EditorPlayer {

@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { PlannerButton } from './PlannerUi';
-import { chooseDatabaseFile, databaseFilePickerSupported, forgetDatabaseLocation, inspectDatabaseLocation, rememberDatabaseLocation, reopenDatabaseLocation, watchDatabaseLocation, type DatabaseFileHandle, type DatabaseLocation, type DatabaseSelection } from '../data/databaseLocation';
+import { chooseDatabaseFile, databaseFileAccessBlocked, databaseFilePickerSupported, databaseOperationCanceled, forgetDatabaseLocation, inspectDatabaseLocation, rememberDatabaseLocation, reopenDatabaseLocation, watchDatabaseLocation, type DatabaseFileHandle, type DatabaseLocation, type DatabaseSelection } from '../data/databaseLocation';
+// Do not repeat a platform-blocked picker on each dialog opening in this session.
+const standardPickerBuilds = new Set<string>();
 interface Props {
   build: string;
   label: string;
@@ -24,7 +26,7 @@ export default function DatabaseFilePicker({
     [pending, setPending] = useState(false),
     [error, setError] = useState(''),
     [selected, setSelected] = useState('');
-  const [native, setNative] = useState(!supported);
+  const [native, setNative] = useState(() => !supported || standardPickerBuilds.has(build));
   const fileInput = useRef<HTMLInputElement>(null);
   const alive = useRef(false),
     attempted = useRef(''),
@@ -40,6 +42,16 @@ export default function DatabaseFilePicker({
     autoLoad,
     remember,
     onSelect
+  };
+  const pickerFailed = (reason: unknown) => {
+    if (databaseOperationCanceled(reason)) return;
+    setNative(true);
+    if (databaseFileAccessBlocked(reason)) {
+      standardPickerBuilds.add(build);
+      setLocation(null);
+      setError('Your browser blocked direct file access. Select the database again using the file chooser.');
+      void forgetDatabaseLocation(build);
+    } else setError(reason instanceof Error ? reason.message : 'Select the database again using the file chooser.');
   };
   const accept = async (value: DatabaseSelection) => {
     const generation = ++selection.current;
@@ -101,10 +113,7 @@ export default function DatabaseFilePicker({
       const value = await chooseDatabaseFile(build);
       if (alive.current && generation === selection.current && value) await accept(value);
     } catch (error) {
-      if (alive.current) {
-        setError(error instanceof Error ? error.message : 'Use the file chooser to select the database.');
-        setNative(true);
-      }
+      if (alive.current) pickerFailed(error);
     } finally {
       if (alive.current) setPending(false);
     }
@@ -118,7 +127,7 @@ export default function DatabaseFilePicker({
       const value = await reopenDatabaseLocation(build);
       if (alive.current && generation === selection.current) await accept(value);
     } catch (error) {
-      if (alive.current) setError(error instanceof Error ? error.message : 'Choose your database again.');
+      if (alive.current) pickerFailed(error);
     } finally {
       if (alive.current) setPending(false);
     }
@@ -137,7 +146,7 @@ export default function DatabaseFilePicker({
           file
         });
       }} />
-      {location && <><PlannerButton type="button" disabled={disabled || pending} onClick={() => void reopen()}>{location.status === 'permission' ? 'Reconnect' : 'Use'} {location.handle.name}</PlannerButton>
+      {location && <>{!native && <PlannerButton type="button" disabled={disabled || pending} onClick={() => void reopen()}>{location.status === 'permission' ? 'Reconnect' : 'Use'} {location.handle.name}</PlannerButton>}
         <PlannerButton type="button" title="Forget the remembered database for this build" disabled={disabled || pending} onClick={() => {
           setSelected('');
           void forgetDatabaseLocation(build);

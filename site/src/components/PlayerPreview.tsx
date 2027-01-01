@@ -12,7 +12,7 @@ import { PlannerButton } from './PlannerUi';
 import './ModelPreview.css';
 const ModelCanvas = lazy(() => import('./ModelCanvas'));
 
-/** Read-only appearance lookup. Transfers and editor documents remain independent. */
+/** Read-only armor, weapon and backpack lookup. Transfers and editor documents remain independent. */
 export function plannerWornItems(build: string, name: string): string[] {
   try {
     const plan = JSON.parse(localStorage.getItem(`inventory-planner:v2:${build}`) ?? 'null') as PlannerState | null;
@@ -25,7 +25,7 @@ export function plannerWornItems(build: string, name: string): string[] {
     const state = { ...matches[0], staging: [] };
     return (state.slots.equipment ?? []).flatMap((_, index) => {
       const id = plannerAppearanceId(state, 'equipment', index);
-      return id ? [id] : [];
+      return id && /^[0-36]-/.test(id) ? [id] : [];
     });
   } catch { return []; }
 }
@@ -61,7 +61,7 @@ export default function PlayerPreview({ build, name, appearance }: { build: stri
     const slots = new Set<string>();
     const selected = (JSON.parse(worn) as string[]).flatMap(id => {
       const item = catalog.items.find(i => i.id === id && i.genders.includes(gender));
-      if (!item || item.slot === 'vehicle' || slots.has(item.slot)) return [];
+      if (!item || !['shirt', 'pants', 'shoes', 'weapon', 'back'].includes(item.slot) || slots.has(item.slot)) return [];
       slots.add(item.slot); return [item];
     });
     setError('');

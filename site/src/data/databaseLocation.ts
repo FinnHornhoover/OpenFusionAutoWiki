@@ -75,6 +75,7 @@ const pickerWindow = () => window as PickerWindow;
 const pickerId = (build: string) => `database-${build}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
 export const databaseFilePickerSupported = () => window.isSecureContext && typeof pickerWindow().showOpenFilePicker === 'function';
 export const databaseOperationCanceled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError';
+export const databaseFileAccessBlocked = (error: unknown) => error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
 function openStorage(): Promise<IDBDatabase> {
   storage ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 1);
@@ -178,7 +179,7 @@ export async function reopenDatabaseLocation(build: string): Promise<DatabaseSel
   if (!handle) throw new Error('Choose your database again.');
   if (handle.requestPermission && (await handle.requestPermission({
     mode: 'read'
-  })) !== 'granted') throw new Error('Allow access to reopen this database, or choose another file.');
+  })) !== 'granted') throw new DOMException('Allow access to reopen this database, or choose another file.', 'NotAllowedError');
   try {
     return {
       file: await handle.getFile(),
@@ -245,6 +246,7 @@ export async function chooseDatabaseExport(build: string, preferred?: DatabaseFi
     };
   } catch (error) {
     if (databaseOperationCanceled(error)) return null;
+    if (databaseFileAccessBlocked(error)) return { kind: 'download' };
     throw error;
   }
 }

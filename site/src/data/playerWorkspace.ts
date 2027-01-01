@@ -1,6 +1,6 @@
 import { ignKey } from './inventoryCharacters';
 import type { CharacterRoster } from './characterRoster';
-import { applyNanoLevelRules, completeNanoRewards, emptyMissionEdits, newEditorPlayer, playerName, type EditorPlayer, type EditorSnapshot } from './playerEditor';
+import { applyNanoLevelRules, completeNanoMissionPrerequisites, completeNanoRewards, emptyMissionEdits, newEditorPlayer, playerName, uncompleteNanoRewards, type EditorPlayer, type EditorSnapshot } from './playerEditor';
 import { editorSpawn, type PlayerEditorData } from './playerEditorCatalog';
 import { prepareMissionExport } from './playerMissionEdits';
 
@@ -51,7 +51,18 @@ export function databasePlayerDocument(player: EditorPlayer, snapshot: EditorSna
 export function preparePlayerExport(document: PortablePlayer, target: EditorPlayer, data: PlayerEditorData): { player: EditorPlayer; warnings: string[] } {
   const warnings: string[] = [];
   const usedRaces = new Set<string>();
-  const missionState = prepareMissionExport(document, target, data.catalog);
+  // A clean snapshot can still grant Nanos/change level in this destination.
+  // Synchronize those rewards before applying explicit mission edits, so a
+  // later deliberate reset/uncompletion remains authoritative.
+  const levelChanged = Number(document.profile.Level) !== Number(target.profile.Level) && data.catalog.nanos.some(n => n.mandatory);
+  const granted = document.nanos.filter(n => levelChanged || !target.nanos.some(owned => owned.id === n.id)).map(n => n.id);
+  const removed = data.catalog.nanos.filter(n => n.mandatory && n.level > Number(document.profile.Level) && n.level <= Number(target.profile.Level)).map(n => n.id);
+  const edits = document.missionEdits;
+  const startedIds = data.catalog.missions.filter(mission => (edits?.resetAll || edits?.activeIds.includes(mission.id)) && document.tasks.some(task => mission.tasks.includes(task.task))).map(mission => mission.id);
+  const prerequisiteState = completeNanoMissionPrerequisites({ ...target, nanos: document.nanos }, startedIds, data.catalog);
+  const synchronized = uncompleteNanoRewards(completeNanoRewards(prerequisiteState, granted, data.catalog), removed, data.catalog);
+  if (target.missions?.length !== 128 && data.catalog.nanos.some(n => (granted.includes(n.id) || removed.includes(n.id)) && n.missions.length)) warnings.push('Nano reward mission changes skipped: the destination completion data is unavailable.');
+  const missionState = prepareMissionExport(document, synchronized, data.catalog);
   warnings.push(...missionState.warnings);
   // Readable unlock lists cover only controls exposed by the editor. Preserve
   // destination registration bits outside those controls; null means preserve.

@@ -2,7 +2,7 @@ import type { AvatarAppearanceCatalog, PreviewVariant } from '../../../shared/ob
 import type { EditorPlayer } from './playerEditor';
 import { appearanceColors, previewColor } from './playerAppearance';
 
-/** Apply the saved look after clothing composition, preserving a hat's head cutouts. */
+/** Apply the saved hairstyle, face, colors and proportions after clothing composition. */
 export function applyPlayerAppearance(outfit: PreviewVariant, base: PreviewVariant, catalog: AvatarAppearanceCatalog, appearance: EditorPlayer['appearance'], build: string): PreviewVariant {
   if (!appearance) return outfit;
   const parts = (outfit.parts ?? []).map(part => {
