@@ -78,6 +78,7 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
   let lastReported = 0;
   let visible = true;
   let frame = 0;
+  let resizePending = false;
   let previous = 0;
   let resize: ResizeObserver | undefined;
   let intersection: IntersectionObserver | undefined;
@@ -228,9 +229,9 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
       const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
       return (Math.max(size.y / (2 * halfFov), size.x / (2 * halfFov * camera.aspect)) + size.z / 2) * 1.15;
     };
-    const width = container.clientWidth || 1;
-    const height = container.clientHeight || 1;
-    renderer.setSize(width, height);
+    let width = container.clientWidth || 1;
+    let height = container.clientHeight || 1;
+    renderer.setSize(width, height, false);
     camera.aspect = width / height;
     let lastFit = fitDistance();
     const reset = (): void => {
@@ -370,6 +371,22 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
     const draw = (time: number): void => {
       if (disposed) return;
       frame = 0;
+      if (resizePending) {
+        resizePending = false;
+        const nextWidth = container.clientWidth, nextHeight = container.clientHeight;
+        if (nextWidth && nextHeight && (nextWidth !== width || nextHeight !== height)) {
+          width = nextWidth; height = nextHeight;
+          // Resizing clears the WebGL buffer. Do it in the drawing frame so
+          // the browser never paints the cleared buffer between frames.
+          renderer.setSize(width, height, false);
+          camera.aspect = width / height;
+          camera.updateProjectionMatrix();
+          const nextFit = fitDistance();
+          camera.position.sub(controls.target).multiplyScalar(nextFit / lastFit).add(controls.target);
+          lastFit = nextFit;
+          controls.update();
+        }
+      }
       const delta = previous ? Math.min((time - previous) / 1000, 0.1) : 0;
       previous = time;
       if (!paused) {
@@ -386,21 +403,12 @@ export async function mountViewer(container: HTMLElement, variant: PreviewVarian
       melee?.follow();
       renderer.render(scene, camera);
       if (time - lastReported >= 100 || paused) { report(); lastReported = time; }
-      if (visible && !document.hidden && !paused && hasMotion) frame = requestAnimationFrame(draw);
+      if (!frame && visible && !document.hidden && !paused && hasMotion) frame = requestAnimationFrame(draw);
     };
     const invalidate = (): void => { if (!frame && !disposed) frame = requestAnimationFrame(draw); };
     controls.addEventListener('change', invalidate);
     resize = new ResizeObserver(() => {
-      const width = container.clientWidth;
-      const height = container.clientHeight;
-      if (!width || !height) return;
-      renderer.setSize(width, height);
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      const nextFit = fitDistance();
-      camera.position.sub(controls.target).multiplyScalar(nextFit / lastFit).add(controls.target);
-      lastFit = nextFit;
-      controls.update();
+      resizePending = true;
       invalidate();
     });
     resize.observe(container);

@@ -1,0 +1,40 @@
+.player-editor-account-dialog { width: min(880px, calc(100vw - 2rem)); }
+.player-account-export { min-width: 0; margin-top: 1rem; }
+.player-account-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.player-account-toolbar h3 { flex: 1 1 12rem; margin: 0; font-size: 1rem; }
+.player-account-excluded { margin-block: 1rem; padding: .75rem; border: 1px solid #34536c; border-radius: var(--radius-sm); }
+.player-account-excluded h4 { margin: 0 0 .5rem; }
+.player-account-excluded p { margin: .4rem 0 0; }
+.player-account-export small { display: block; color: var(--color-text-muted); font-size: .8rem; }
+.player-account-unassigned { padding: .75rem; margin-block: 1rem; border-color: #ff713e; }
+.player-account-unassigned h3 { margin: 0 0 .5rem; font-size: 1rem; }
+.player-account-search { margin-block: 1rem .75rem; }
+.player-account-scroll { --planner-scroll-height: min(36rem, 52dvh); }
+.player-account-cards { display: grid; gap: .75rem; padding-block: .25rem; }
+.player-account-card { min-width: 0; padding: .75rem; }
+.player-account-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.player-account-heading h3 { margin: 0; overflow-wrap: anywhere; font-size: 1.1rem; }
+.player-account-card-actions { display: flex; align-items: center; gap: .5rem; }
+.player-account-count { color: var(--color-text-muted); white-space: nowrap; }
+.player-account-card-actions .planner-trash-button { padding: 0; border: 0; background: transparent; }
+.player-account-card[data-deleted="true"] { background: var(--color-bg); border-style: dashed; }
+.player-account-card[data-deleted="true"] :is(.player-account-heading h3, .player-account-settings, .player-account-empty) { opacity: .45; }
+.player-account-deletion-warning { flex: 1 1 14rem; align-self: center; margin: 0 auto 0 0; color: #ffad8c; }
+.player-account-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .75rem; margin-block: .75rem; }
+.player-account-settings select { width: 100%; }
+.player-account-row { display: grid; grid-template-columns: 1.25rem minmax(0, 1fr); gap: .5rem; padding-block: .65rem; border-top: 1px solid #34536c; }
+.player-account-slot-number { padding-top: .15rem; font-size: .85rem; color: var(--color-text-muted); }
+.player-account-entry { min-width: 0; }
+.player-account-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem .75rem; }
+.player-account-name { min-width: 0; overflow-wrap: anywhere; }
+.planner-sort-dialog .player-account-update { display: flex; align-items: center; gap: .4rem; white-space: nowrap; cursor: pointer; }
+.player-account-update input { width: 18px; height: 18px; margin: 0; accent-color: var(--color-accent); }
+.player-account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-top: .35rem; }
+.player-account-actions select { flex: 1 1 12rem; width: 0; }
+.player-account-actions .planner-icon-button { padding: 0; border: 0; background: transparent; }
+.player-account-empty { min-height: 3rem; align-items: center; color: var(--color-text-muted); }
+.player-account-problems { margin-block: .75rem 0; padding-left: 1.25rem; color: #ffad8c; }
+@media (max-width: 420px) {
+  .player-account-settings { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .player-account-actions select { flex-basis: 100%; }
+}

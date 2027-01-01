@@ -106,6 +106,9 @@ export interface EditorCatalog {
 export interface EditorExport {
   players: EditorPlayer[];
   accounts: EditorAccount[];
+  /** Account/slot changes can include characters whose player data is untouched. */
+  placements?: { player: number; account: number; slot: number }[];
+  deletedAccounts?: number[];
   inventories: {
     player: number;
     plan: PlannerState;

@@ -4,7 +4,7 @@ import InventoryCharacters from '../components/InventoryCharacters';
 import PlayerPreview from '../components/PlayerPreview';
 import { applyPlayerProfileRules, TAROS_CAP } from '../data/playerProfileRules';
 import PlayerTransferDialog from '../components/PlayerTransferDialog';
-import { PlannerButton, PlannerHistoryControls, PlannerTransferControls } from '../components/PlannerUi';
+import { PlannerButton, PlannerDialog, PlannerHistoryControls, PlannerScroll, PlannerTransferControls } from '../components/PlannerUi';
 import { EditorAppearance, EditorBoosters, EditorMissions, EditorNanos, EditorPosition, EditorProfile, EditorRecords, EditorUnlocks } from '../components/PlayerEditorControls';
 import { addRosterCharacter, deleteRosterCharacter, mergeRosterNames, readCharacterRoster, renameRosterCharacter, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
 import { ignKey } from '../data/inventoryCharacters';
@@ -32,7 +32,8 @@ function Editor({ build }: { build: string }) {
     } catch { /* Start with usable defaults if storage is unavailable or invalid. */ }
     return { selected: '', players: {} };
   });
-  const [data, setData] = useState<PlayerEditorData | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [storageError, setStorageError] = useState(false), [attempt, setAttempt] = useState(0);
+  const [data, setData] = useState<PlayerEditorData | null>(null), [error, setError] = useState(''), [storageError, setStorageError] = useState(false), [attempt, setAttempt] = useState(0);
+  const [notice, setNotice] = useState<{ message: string; opener?: HTMLElement } | null>(null);
   const [past, setPast] = useState<Edit[]>([]), [future, setFuture] = useState<Edit[]>([]);
   const [transfer, setTransfer] = useState<{ mode: 'import' | 'export'; opener: HTMLElement } | null>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -127,7 +128,7 @@ function Editor({ build }: { build: string }) {
       next.players[character.id] = { ...named, profile: { ...named.profile, FusionMatter: normalized.profile.FusionMatter, Taros: normalized.profile.Taros, Mentor: normalized.profile.Mentor, PayZoneFlag: 1 } }; first ||= character.id;
     }
     next.selected = first || next.selected;
-    writeCharacterRoster(build, nextRoster); setWorkspace(reconcilePlayerWorkspace(next, nextRoster, data, build)); setPast([]); setFuture([]); setNotice(summary); setError('');
+    writeCharacterRoster(build, nextRoster); setWorkspace(reconcilePlayerWorkspace(next, nextRoster, data, build)); setPast([]); setFuture([]); setNotice({ message: summary, opener: transfer?.opener }); setError('');
   };
   return <section className="player-editor planner-ui"><p className="breadcrumb muted"><Link to={`/${build}`}>{label}</Link></p><h1>Player Editor</h1>
     <div className="player-editor-layout">
@@ -144,11 +145,14 @@ function Editor({ build }: { build: string }) {
     <div className="player-editor-main">
     {error && <p role="alert" className="player-editor-error">{error}</p>}{storageError && <p role="alert">Autosave unavailable.</p>}
     {!data && <p role="status">Loading player data… <PlannerButton type="button" onClick={() => setAttempt(n => n + 1)}>Retry</PlannerButton></p>}
-    {notice && <details className="planner-panel player-editor-summary"><summary>Transfer summary</summary><pre>{notice}</pre></details>}
     {active && data && <div className="player-editor-grid" id="player-editor-sections" key={workspace.selected}><EditorAppearance player={active} build={build} data={data} onChange={change} /><EditorProfile build={build} fmCap={stats.rows?.find(r => r.level === Number(active.profile.Level))?.fmLimit ?? TAROS_CAP} player={active} onChange={change} /><EditorPosition player={active} data={data} onChange={change} /><EditorBoosters player={active} build={build} onChange={change} /><EditorNanos player={active} data={data} onChange={change} /><EditorMissions player={active} data={data} onChange={change} /><EditorUnlocks player={active} data={data} build={build} onChange={change} /><EditorRecords player={active} data={data} onChange={change} /></div>}
     </div>
     </div>
     {transfer && data && <PlayerTransferDialog {...transfer} build={build} data={data} characters={roster.characters.filter(c => workspace.players[c.id]).map(c => ({ ...c, player: setPortableName(workspace.players[c.id], c.name) }))} onImport={imported} onCancel={() => setTransfer(null)} />}
+    {notice && !transfer && <PlannerDialog title="Transfer summary" className="player-editor-dialog" opener={notice.opener} onClose={() => setNotice(null)}>
+      <PlannerScroll label="Transfer summary" className="player-editor-transfer-summary"><p>{notice.message}</p></PlannerScroll>
+      <div className="planner-sort-actions"><PlannerButton type="button" onClick={() => setNotice(null)}>Close</PlannerButton></div>
+    </PlannerDialog>}
   </section>;
 }
 export default function PlayerEditor() { const { build } = useParams(); return build ? <Editor key={build} build={build} /> : null; }

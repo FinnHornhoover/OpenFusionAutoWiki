@@ -9,8 +9,8 @@
 .player-editor-search { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }
 .player-editor-search input { flex: 1 1 10rem; width: 0; }
 .player-editor-search select { flex: 0 1 auto; width: auto; max-width: 100%; }
-.player-editor-summary { padding: 1rem; margin-bottom: 1.25rem; }
-.player-editor-summary pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; }
+.player-editor-transfer-summary { --planner-scroll-height: min(24rem, 55dvh); }
+.player-editor-transfer-summary p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-editor-error { margin-block: .75rem; }
 .player-editor small { display: block; color: var(--color-text-muted); }
 .player-editor-map { display: block; width: 100%; height: auto; overflow: hidden; margin: .75rem auto 0; background: var(--color-bg); cursor: crosshair; }

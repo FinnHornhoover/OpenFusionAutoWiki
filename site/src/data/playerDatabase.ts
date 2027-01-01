@@ -192,7 +192,27 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
   const editedTables = ['players', 'appearances', 'inventory', 'questitems', 'nanos', 'runningquests', 'raceresults', 'redeemedcodes', 'accounts'];
   if (rows(db, "SELECT tbl_name FROM sqlite_master WHERE type='trigger'").some(r => editedTables.includes(String(r[0]).toLowerCase()))) throw new Error('Custom triggers on editable player tables are not supported.');
   if (new Set(request.players.map(p => p.id)).size !== request.players.length || new Set(request.accounts.map(a => a.id)).size !== request.accounts.length) throw new Error('Duplicate export entries.');
+  const deletedAccounts = new Set(request.deletedAccounts ?? []);
+  ints([...deletedAccounts], 'deleted account');
+  if (deletedAccounts.size !== (request.deletedAccounts?.length ?? 0)) throw new Error('Duplicate account deletions.');
+  for (const id of deletedAccounts) {
+    if (!baseline.accounts.some(account => account.id === id)) throw new Error('Unknown account deletion.');
+    if (request.accounts.some(account => account.id === id)) throw new Error('An account cannot be both updated and deleted.');
+  }
+  const placements = request.placements ?? [];
+  if (new Set(placements.map(placement => placement.player)).size !== placements.length) throw new Error('Duplicate character placements.');
+  const updates = new Set(request.players.map(player => player.id));
+  const playerMap = new Map(request.players.map(player => [player.id, player]));
+  for (const placement of placements) {
+    ints([placement.player, placement.account, placement.slot], 'character placement');
+    const player = playerMap.get(placement.player) ?? baseline.players.find(player => player.id === placement.player);
+    if (!player) throw new Error('Unknown character placement.');
+    if (Number(player.profile.AccountID) === placement.account && Number(player.profile.Slot) === placement.slot) continue;
+    playerMap.set(player.id, { ...player, profile: { ...player.profile, AccountID: placement.account, Slot: placement.slot } });
+  }
+  const players = [...playerMap.values()];
   const accountMap = new Map(baseline.accounts.map(a => [a.id, a]));
+  for (const id of deletedAccounts) accountMap.delete(id);
   for (const a of request.accounts) {
     const prev = accountMap.get(a.id);
     if (!prev || a.label !== prev.label) throw new Error('Account identities cannot be changed.');
@@ -204,7 +224,7 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
   const inventories = new Set(request.inventories.map(v => v.player));
   if (inventories.size !== request.inventories.length || request.inventories.some(v => !request.players.some(p => p.id === v.player))) throw new Error('Inventory exports must belong to selected characters.');
   const finalPlayers = new Map(baseline.players.map(p => [p.id, p]));
-  for (const p of request.players) {
+  for (const p of players) {
     const prev = finalPlayers.get(p.id);
     if (!prev && p.id >= 0) throw new Error('Unknown destination player.');
     validatePlayer(p, prev, request.catalog, accounts, baseline.protocol, exportedAt);
@@ -213,6 +233,8 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
   const names = new Set<string>(),
     slots = new Set<string>();
   for (const p of finalPlayers.values()) {
+    if (deletedAccounts.has(Number(p.profile.AccountID))) throw new Error('Cannot delete an account while it still has characters.');
+    if (!accounts.some(account => account.id === Number(p.profile.AccountID)) || ![1, 2, 3, 4].includes(Number(p.profile.Slot))) throw new Error('Every character must have an existing account and a slot from 1 to 4.');
     const name = `${p.profile.FirstName}\0${p.profile.LastName}`.toLowerCase(),
       slot = `${p.profile.AccountID}:${p.profile.Slot}`;
     if (names.has(name) || slots.has(slot)) throw new Error('Character names and account slots must be unique.');
@@ -223,19 +245,19 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
   try {
     const ids = new Map<number, number>();
     // Free only moved slots, then assign final slots atomically without colliding during swaps.
-    for (const p of request.players) {
+    for (const p of players) {
       const prev = baseline.players.find(v => v.id === p.id);
       if (prev && (p.profile.AccountID !== prev.profile.AccountID || p.profile.Slot !== prev.profile.Slot)) db.run('UPDATE Players SET Slot=? WHERE PlayerID=?', [-p.id, p.id]);
     }
     // Release renamed identities before inserting a character that reuses an old name.
-    for (const p of request.players) {
+    for (const p of players) {
       const prev = baseline.players.find(v => v.id === p.id);
       if (!prev || p.profile.FirstName === prev.profile.FirstName && p.profile.LastName === prev.profile.LastName) continue;
       let temporary = `\u0001player-editor:${p.id}`;
       while (rows(db, "SELECT 1 FROM Players WHERE FirstName=? AND LastName=''", [temporary]).length) temporary = '\u0001' + temporary;
       db.run("UPDATE Players SET FirstName=?,LastName='' WHERE PlayerID=?", [temporary, p.id]);
     }
-    for (const p of request.players) {
+    for (const p of players) {
       const prev = baseline.players.find(v => v.id === p.id);
       if (!prev) {
         db.run('INSERT INTO Players (AccountID,Slot,FirstName,LastName,NameCheck,HP,XCoordinate,YCoordinate,ZCoordinate,Angle,AppearanceFlag,TutorialFlag,Quests,SkywayLocationFlag,FirstUseFlag) VALUES (?,?,?,?,1,?,?,?,?,0,1,1,?,?,?)', [Number(p.profile.AccountID), Number(p.profile.Slot), String(p.profile.FirstName), String(p.profile.LastName), 925 + 75 * Number(p.profile.Level), Number(p.profile.XCoordinate), Number(p.profile.YCoordinate), Number(p.profile.ZCoordinate), new Uint8Array(128), new Uint8Array(16), new Uint8Array(16)]);
@@ -243,19 +265,19 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
       } else ids.set(p.id, p.id);
     }
     const resolve = (id: number) => ids.get(id) ?? id;
-    for (const p of request.players) {
+    for (const p of players) {
       const prev = baseline.players.find(v => v.id === p.id),
         id = resolve(p.id);
       const renamed = prev && (p.profile.FirstName !== prev.profile.FirstName || p.profile.LastName !== prev.profile.LastName);
       const fields = profileFields.filter(f => (f !== 'BankOwnership' || baseline.protocol === 20200109) && (!prev || renamed && (f === 'FirstName' || f === 'LastName') || !same(p.profile[f], prev.profile[f]) || f === 'Slot' && p.profile.AccountID !== prev.profile.AccountID));
       const assignments = fields.map(f => `${f}=?`),
         values: SqlValue[] = fields.map(f => p.profile[f]);
-      assignments.push('NameCheck=1');
+      if (updates.has(p.id)) assignments.push('NameCheck=1');
       for (const [f, column] of [['missions', 'Quests'], ['skyways', 'SkywayLocationFlag']] as const) if (p[f] && !same(p[f], prev?.[f])) {
         assignments.push(`${column}=?`);
         values.push(new Uint8Array(p[f]!));
       }
-      db.run(`UPDATE Players SET ${assignments.join(',')} WHERE PlayerID=?`, [...values, id]);
+      if (assignments.length) db.run(`UPDATE Players SET ${assignments.join(',')} WHERE PlayerID=?`, [...values, id]);
       if (p.appearance && !same(p.appearance, prev?.appearance)) {
         const changed = appearanceFields.filter(f => !prev?.appearance || p.appearance![f] !== prev.appearance[f]);
         if (!prev?.appearance) db.run(`INSERT INTO Appearances (PlayerID,${appearanceFields.join(',')}) VALUES (?,${appearanceFields.map(() => '?').join(',')})`, [id, ...appearanceFields.map(f => p.appearance![f])]);else if (changed.length) db.run(`UPDATE Appearances SET ${changed.map(f => `${f}=?`).join(',')} WHERE PlayerID=?`, [...changed.map(f => p.appearance![f]), id]);
@@ -319,6 +341,12 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
         values.push(a.permission);
       }
       if (fields.length) db.run(`UPDATE Accounts SET ${fields.join(',')} WHERE AccountID=?`, [...values, a.id]);
+    }
+    // Accounts cascade-delete their characters. Check the actual rows after all
+    // moves, and keep deletion in the same transaction as those moves.
+    for (const id of deletedAccounts) {
+      if (rows(db, 'SELECT 1 FROM Players WHERE AccountID=? LIMIT 1', [id]).length) throw new Error('Cannot delete an account while it still has characters.');
+      db.run('DELETE FROM Accounts WHERE AccountID=?', [id]);
     }
     if (request.inventories.length) {
       const adapter = new InventoryDatabase(db, build, items);

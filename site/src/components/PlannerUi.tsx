@@ -10,6 +10,9 @@ const paths = {
   show: 'm6 6 6 6 6-6M6 12l6 6 6-6',
   hide: 'm6 12 6-6 6 6M6 18l6-6 6 6',
   move: 'M12 3v18M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3m3-6 3-3 3 3m-6 9 3 3 3-3',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  down: 'M12 4v16m-7-7 7 7 7-7',
+  remove: 'm6 6 12 12M6 18 18 6',
 } as const;
 
 export function PlannerButton({ className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {

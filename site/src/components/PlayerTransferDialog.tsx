@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import DatabaseFilePicker from './DatabaseFilePicker';
+import PlayerAccountExport from './PlayerAccountExport';
 import { PlannerDialog } from './PlannerUi';
 import { chooseDatabaseExport, rememberDatabaseLocation, saveDatabaseExport, type DatabaseFileHandle } from '../data/databaseLocation';
 import { databaseProtocolForBuild } from '../data/inventoryDatabase';
@@ -11,6 +12,7 @@ import { importPlayerJson, playerJson } from '../data/playerJson';
 import { databasePlayerDocument, preparePlayerExport, type PortablePlayer } from '../data/playerWorkspace';
 import { convertPlayer } from '../data/playerTransfer';
 import { useManifest } from '../data/useManifest';
+import { accountLayoutChanges, accountLayoutProblems, initialAccountLayout, type PlayerAccountLayout } from '../data/playerAccountExport';
 
 interface Props {
   mode: 'import' | 'export'; build: string; opener: HTMLElement; data: PlayerEditorData;
@@ -22,12 +24,13 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
   const { manifest } = useManifest();
   const [format, setFormat] = useState<'json' | 'database'>('json'), [file, setFile] = useState<File | null>(null);
   const [snapshot, setSnapshot] = useState<EditorSnapshot | null>(null), [sourceBuild, setSourceBuild] = useState(build);
+  const [accountLayout, setAccountLayout] = useState<PlayerAccountLayout | null>(null);
   const [selected, setSelected] = useState<string[]>([]), [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState('');
   const client = useRef<PlayerDatabaseClient | null>(null), handle = useRef<DatabaseFileHandle | undefined>();
   const alive = useRef(true), generation = useRef(0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; client.current?.close(); }; }, []);
-  const reset = () => { generation.current++; client.current?.close(); client.current = null; handle.current = undefined; setSnapshot(null); setSelected([]); setError(''); setFile(null); setQuery(''); };
+  const reset = () => { generation.current++; client.current?.close(); client.current = null; handle.current = undefined; setSnapshot(null); setAccountLayout(null); setSelected([]); setError(''); setFile(null); setQuery(''); };
   const matches = characters.map(c => ({ character: c, players: snapshot?.players.filter(p => ignKey(playerName(p)) === ignKey(c.name)) ?? [] }));
   const exports = matches.filter(m => m.players.length === 1 && selected.includes(m.character.id));
   const loadDatabase = async (file: File, picked?: DatabaseFileHandle) => {
@@ -39,7 +42,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
       if (mode === 'export' && result.protocol !== databaseProtocolForBuild(build)) throw new Error('Database build does not match this editor. Switch to the correct build before exporting.');
       const source = result.protocol === databaseProtocolForBuild(build) ? build : manifest?.find(b => { try { return databaseProtocolForBuild(b.slug) === result.protocol; } catch { return false; } })?.slug;
       if (!source) throw new Error('No supported source build matches this database.');
-      handle.current = picked; setSnapshot(result); setSourceBuild(source);
+      handle.current = picked; setSnapshot(result); setSourceBuild(source); setAccountLayout(initialAccountLayout(result));
       setSelected(mode === 'export' ? characters.filter(c => result.players.filter(p => ignKey(playerName(p)) === ignKey(c.name)).length === 1).map(c => c.id) : []);
       if (picked && source === build) await rememberDatabaseLocation(build, picked);
       return true;
@@ -48,8 +51,12 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
   };
   const prepared = exports.map(m => ({ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], data) }));
   const warnings = prepared.flatMap(p => p.warnings.map(w => `${p.name}: ${w}`));
+  const layoutChanges = snapshot && accountLayout ? accountLayoutChanges(snapshot, accountLayout) : { accounts: [], placements: [], deletedAccounts: [] };
+  const layoutProblems = mode === 'export' && snapshot && accountLayout ? accountLayoutProblems(snapshot, accountLayout) : [];
+  const accountChanges = layoutChanges.accounts.length > 0 || Boolean(layoutChanges.placements?.length) || Boolean(layoutChanges.deletedAccounts?.length);
+  const deletedAccounts = format === 'database' && mode === 'export' && accountLayout ? accountLayout.accounts.filter(account => accountLayout.deletedAccounts.includes(account.id)) : [];
   const count = mode === 'export' ? exports.length : selected.length;
-  const ready = !busy && !loading && (format === 'json' ? mode === 'export' || Boolean(file) : Boolean(snapshot && count));
+  const ready = !busy && !loading && (format === 'json' ? mode === 'export' || Boolean(file) : Boolean(snapshot && (count || mode === 'export' && accountChanges) && !layoutProblems.length));
   const toggle = (id: string) => setSelected(previous => previous.includes(id) ? previous.filter(v => v !== id) : [...previous, id]);
   const run = async () => {
     if (!ready) return;
@@ -86,7 +93,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
         // The picker must start in the click's user activation, before the worker is awaited.
         const destination = await chooseDatabaseExport(build, handle.current);
         if (!destination || !alive.current) return;
-        const bytes = await client.current!.export({ players: prepared.map(p => p.player), accounts: [], inventories: [], catalog: data.catalog }, build, []);
+        const bytes = await client.current!.export({ players: prepared.map(p => p.player), ...layoutChanges, inventories: [], catalog: data.catalog }, build, []);
         if (!alive.current) return;
         await saveDatabaseExport(build, destination, bytes);
       }
@@ -94,7 +101,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
     } catch (e) { if (alive.current) setError(e instanceof Error ? e.message : 'Could not transfer characters.'); }
     finally { if (alive.current) setBusy(false); }
   };
-  return <PlannerDialog title={`${mode === 'import' ? 'Import' : 'Export'} characters`} opener={opener} busy={busy || loading} onClose={onCancel} className="planner-transfer-dialog player-editor-dialog">
+  return <PlannerDialog title={`${mode === 'import' ? 'Import' : 'Export'} characters`} opener={opener} busy={busy || loading} onClose={onCancel} className={`planner-transfer-dialog player-editor-dialog${format === 'database' && mode === 'export' && snapshot ? ' player-editor-account-dialog' : ''}`}>
     <form onSubmit={event => { event.preventDefault(); void run(); }}>
       <fieldset disabled={busy || loading} className="planner-transfer-fields">
         <label>Format<select className="styled-select" value={format} onChange={event => { reset(); setFormat(event.target.value as typeof format); }}><option value="json">JSON</option><option value="database">Local Server Database</option></select></label>
@@ -108,12 +115,16 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
             <label>Players<input type="search" aria-label="Search database players" placeholder="Search player names or IDs" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <div className="planner-database-choices" role="group" aria-label="Database players">{snapshot.players.filter(p => `${playerName(p)} ${p.id}`.toLowerCase().includes(query.toLowerCase())).map(p => <label key={p.id} className="planner-database-choice"><input type="checkbox" checked={selected.includes(String(p.id))} onChange={() => toggle(String(p.id))} /><span><strong>{playerName(p)}</strong><small>ID {p.id} / Lv {p.profile.Level} / {characters.some(c => ignKey(c.name) === ignKey(playerName(p))) ? 'Replace matching character' : 'New character'}</small></span></label>)}</div>
           </>}
-          {snapshot && mode === 'export' && <div className="planner-database-choices" role="group" aria-label="Characters matched by IGN">{matches.map(({ character, players }) => <label key={character.id} className="planner-database-choice"><input type="checkbox" disabled={players.length !== 1} checked={players.length === 1 && selected.includes(character.id)} onChange={() => toggle(character.id)} /><span><strong>{character.name}</strong><small>{players.length === 1 ? `ID ${players[0].id} / Lv ${players[0].profile.Level}` : players.length ? 'Multiple database players match — excluded' : 'Not found in database — excluded'}</small></span></label>)}</div>}
+          {snapshot && accountLayout && mode === 'export' && <PlayerAccountExport snapshot={snapshot} layout={accountLayout} onChange={setAccountLayout} matches={matches} selected={selected} onSelectedChange={setSelected} />}
+          {layoutProblems.length > 0 && <ul className="player-account-problems" role="alert">{layoutProblems.map(problem => <li key={problem}>{problem}</li>)}</ul>}
           {warnings.length > 0 && <details><summary>Export adjustments ({warnings.length})</summary><ul>{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
         </>}
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      <div className="planner-sort-actions"><button type="button" disabled={busy || loading} onClick={onCancel}>Cancel</button><button type="submit" disabled={!ready}>{busy ? 'Working…' : `${mode === 'import' ? 'Import' : 'Export'}${format === 'database' ? ` ${count} ${count === 1 ? 'character' : 'characters'}` : ''}`}</button></div>
+      <div className="planner-sort-actions">
+        {deletedAccounts.length > 0 && <p className="planner-status player-account-deletion-warning" role="status">Will delete {deletedAccounts.length === 1 ? 'account' : 'accounts'}: {deletedAccounts.map(account => `${account.label} (ID ${account.id})`).join(', ')}.</p>}
+        <button type="button" disabled={busy || loading} onClick={onCancel}>Cancel</button><button type="submit" disabled={!ready}>{busy ? 'Working…' : format === 'database' && mode === 'export' && !count && accountChanges ? 'Export account changes' : `${mode === 'import' ? 'Import' : 'Export'}${format === 'database' ? ` ${count} ${count === 1 ? 'character' : 'characters'}` : ''}`}</button>
+      </div>
     </form>
   </PlannerDialog>;
 }
