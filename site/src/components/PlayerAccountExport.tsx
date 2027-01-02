@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { PlannerButton, PlannerIconButton, PlannerScroll, PlannerTrashButton } from './PlannerUi';
 import { playerName, type EditorPlayer, type EditorSnapshot } from '../data/playerEditor';
-import { initialAccountLayout, moveAccountCharacter, setAccountDeletion, type PlayerAccountLayout } from '../data/playerAccountExport';
+import { initialAccountLayout, moveAccountCharacter, setAccountDeletion, withNewAccountCharacters, type PlayerAccountLayout } from '../data/playerAccountExport';
 import './PlayerAccountExport.css';
 
 // CN_ACCOUNT_LEVEL values shared by OpenFusion and Retrobution.
@@ -22,6 +22,7 @@ const permissionLevels = [
 export interface PlayerExportMatch {
   character: { id: string; name: string };
   players: EditorPlayer[];
+  newPlayer?: EditorPlayer;
 }
 
 interface Props {
@@ -36,24 +37,28 @@ interface Props {
 export default function PlayerAccountExport({ snapshot, layout, onChange, matches, selected, onSelectedChange }: Props) {
   const [query, setQuery] = useState('');
   const matched = matches.filter(match => match.players.length === 1);
+  const eligible = matches.filter(match => match.players.length <= 1);
+  const creations = matches.filter(match => match.newPlayer);
+  const newPlayers = creations.flatMap(match => selected.includes(match.character.id) ? [match.newPlayer!] : []);
+  const players = [...snapshot.players, ...newPlayers];
   const matchByPlayer = new Map(matched.map(match => [match.players[0].id, match]));
-  const byHome = new Map(snapshot.players.flatMap(player => {
+  const byHome = new Map(players.flatMap(player => {
     const home = layout.homes[player.id];
     return home ? [[`${home.account}:${home.slot}`, player] as const] : [];
   }));
-  const unassigned = snapshot.players.filter(player => !layout.homes[player.id]);
-  const excluded = matches.filter(match => match.players.length !== 1);
+  const unassigned = players.filter(player => !layout.homes[player.id]);
+  const excluded = matches.filter(match => match.players.length > 1);
   const search = query.trim().toLocaleLowerCase();
-  const accounts = layout.accounts.filter(account => `${account.label} ${account.id} ${snapshot.players.filter(player => layout.homes[player.id]?.account === account.id).map(player => `${playerName(player)} ${player.id}`).join(' ')}`.toLocaleLowerCase().includes(search));
-  const allSelected = matched.length > 0 && matched.every(match => selected.includes(match.character.id));
+  const accounts = layout.accounts.filter(account => `${account.label} ${account.id} ${players.filter(player => layout.homes[player.id]?.account === account.id).map(player => `${playerName(player)} ${player.id}`).join(' ')}`.toLocaleLowerCase().includes(search));
+  const allSelected = eligible.length > 0 && eligible.every(match => selected.includes(match.character.id));
   const row = (player: EditorPlayer) => {
     const home = layout.homes[player.id], name = playerName(player), match = matchByPlayer.get(player.id);
     return <div className="player-account-row" key={player.id} data-player-id={player.id}>
       <span className="player-account-slot-number">{home?.slot ?? '—'}</span>
       <div className="player-account-entry">
         <div className="player-account-person">
-          <span className="player-account-name"><strong>{name}</strong><small>ID {player.id} / Lv {player.profile.Level}</small></span>
-          {match ? <label className="player-account-update"><input type="checkbox" aria-label={`Apply edits to ${name}`} checked={selected.includes(match.character.id)} onChange={() => onSelectedChange(selected.includes(match.character.id) ? selected.filter(id => id !== match.character.id) : [...selected, match.character.id])} />Apply edits</label> : <small>Database only</small>}
+          <span className="player-account-name"><strong>{name}</strong><small>{player.id < 0 ? 'New character' : `ID ${player.id}`} / Lv {player.profile.Level}</small></span>
+          {match ? <label className="player-account-update"><input type="checkbox" aria-label={`Apply edits to ${name}`} checked={selected.includes(match.character.id)} onChange={() => onSelectedChange(selected.includes(match.character.id) ? selected.filter(id => id !== match.character.id) : [...selected, match.character.id])} />Apply edits</label> : player.id >= 0 && <small>Database only</small>}
         </div>
         <div className="player-account-actions">
           <select className="styled-select" aria-label={`Account and slot for ${name}`} value={home ? `${home.account}:${home.slot}` : ''} onChange={event => {
@@ -77,12 +82,13 @@ export default function PlayerAccountExport({ snapshot, layout, onChange, matche
   };
   return <div className="player-account-export">
     <div className="player-account-toolbar">
-      <h3>Apply player edits ({matched.filter(match => selected.includes(match.character.id)).length}/{matched.length})</h3>
-      <PlannerButton type="button" disabled={!matched.length} onClick={() => onSelectedChange(allSelected ? [] : matched.map(match => match.character.id))}>{allSelected ? 'Deselect All' : 'Select All'}</PlannerButton>
-      <PlannerButton type="button" onClick={() => onChange(initialAccountLayout(snapshot))}>Reset accounts</PlannerButton>
+      <h3>Export characters ({eligible.filter(match => selected.includes(match.character.id)).length}/{eligible.length})</h3>
+      <PlannerButton type="button" disabled={!eligible.length} onClick={() => onSelectedChange(allSelected ? [] : eligible.map(match => match.character.id))}>{allSelected ? 'Deselect All' : 'Select All'}</PlannerButton>
+      <PlannerButton type="button" onClick={() => onChange(withNewAccountCharacters(initialAccountLayout(snapshot), newPlayers.map(player => player.id)))}>Reset accounts</PlannerButton>
     </div>
     <p className="planner-database-note">Unchecked characters keep their player data. Account and permission changes still apply.</p>
-    {excluded.length > 0 && <div className="player-account-excluded"><h4>Excluded from player updates</h4>{excluded.map(({ character, players }) => <p key={character.id}><strong>{character.name}</strong><small>{players.length ? 'Multiple database players match this IGN' : 'Not found in database'}</small></p>)}</div>}
+    {creations.length > 0 && <div className="player-account-excluded"><h4>New characters</h4><p className="planner-database-note">These IGNs are not in the database. Select them to create characters with starter equipment and the tutorial finished. Assign each to an account slot below.</p><div className="planner-database-choices" role="group" aria-label="New characters">{creations.map(({ character }) => <label key={character.id} className="planner-database-choice"><input type="checkbox" aria-label={`Create ${character.name}`} checked={selected.includes(character.id)} onChange={() => onSelectedChange(selected.includes(character.id) ? selected.filter(id => id !== character.id) : [...selected, character.id])} /><span><strong>{character.name}</strong><small>Create new character</small></span></label>)}</div></div>}
+    {excluded.length > 0 && <div className="player-account-excluded"><h4>Excluded from player updates</h4>{excluded.map(({ character }) => <p key={character.id}><strong>{character.name}</strong><small>Multiple database players match this IGN</small></p>)}</div>}
     {unassigned.length > 0 && <section className="planner-panel player-account-unassigned" aria-label="Unassigned characters"><h3>Unassigned ({unassigned.length})</h3>{unassigned.map(row)}</section>}
     <label className="player-account-search">Accounts and characters<input type="search" aria-label="Search accounts and characters" placeholder="Search account or character names / IDs" value={query} onChange={event => setQuery(event.target.value)} /></label>
     <PlannerScroll label="Database accounts" className="player-account-scroll"><div className="player-account-cards">{accounts.map(account => {

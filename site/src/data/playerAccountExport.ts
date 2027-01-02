@@ -21,6 +21,24 @@ export function initialAccountLayout(snapshot: EditorSnapshot): PlayerAccountLay
   return { accounts: snapshot.accounts.map(account => ({ ...account })), homes, deletedAccounts: [] };
 }
 
+/** Reconcile selected new characters (negative IDs) and assign free account slots. */
+export function withNewAccountCharacters(layout: PlayerAccountLayout, players: readonly number[]): PlayerAccountLayout {
+  let next = layout;
+  for (const id of Object.keys(next.homes).map(Number)) if (id < 0 && !players.includes(id)) {
+    next = moveAccountCharacter(next, id, null);
+    const homes = { ...next.homes };
+    delete homes[id];
+    next = { ...next, homes };
+  }
+  for (const id of players) {
+    if (id >= 0 || id in next.homes) continue;
+    const free = next.accounts.filter(account => !next.deletedAccounts.includes(account.id)).flatMap(account => [1, 2, 3, 4].map(slot => ({ account: account.id, slot }))).find(home => !Object.values(next.homes).some(old => sameHome(old, home)));
+    next = { ...next, homes: { ...next.homes, [id]: null } };
+    if (free) next = moveAccountCharacter(next, id, free);
+  }
+  return next;
+}
+
 export function setAccountDeletion(layout: PlayerAccountLayout, account: number, deleted: boolean): PlayerAccountLayout {
   if (!layout.accounts.some(value => value.id === account) || layout.deletedAccounts.includes(account) === deleted) return layout;
   if (deleted && Object.values(layout.homes).some(home => home?.account === account)) return layout;

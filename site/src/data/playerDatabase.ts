@@ -1,5 +1,6 @@
 import { activeMissionSlots, missionKind, missionSlotGroups } from './playerMissionSlots';
 import { resolveTimeLimit, validTimeLimit } from './inventoryItemMetadata';
+import { characterCreationEquipment } from './playerCreation';
 import type { BindParams, Database, SqlValue } from 'sql.js';
 import { InventoryDatabase, databaseProtocolForBuild, type DatabaseItem } from './inventoryDatabase';
 import { appearanceFields, profileFields, type EditorAccount, type EditorCatalog, type EditorExport, type EditorPlayer, type EditorSnapshot } from './playerEditor';
@@ -88,6 +89,8 @@ export function readPlayerDatabase(db: Database): EditorSnapshot {
 }
 function validatePlayer(p: EditorPlayer, original: EditorPlayer | undefined, catalog: EditorCatalog, accounts: EditorAccount[], protocol: number, exportedAt: number): void {
   if (!Number.isSafeInteger(p.id) || !accounts.some(a => a.id === Number(p.profile.AccountID))) throw new Error('Choose an existing account.');
+  // The server loads characters through an INNER JOIN to Appearances.
+  if (!original && !p.appearance) throw new Error('New characters require an appearance.');
   if (![1, 2, 3, 4].includes(Number(p.profile.Slot))) throw new Error('Character slots must be 1–4.');
   for (const [field, limit] of [['FirstName', 8], ['LastName', 16]] as const) {
     if (original && p.profile[field] === original.profile[field]) continue;
@@ -260,8 +263,12 @@ export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, requ
     for (const p of players) {
       const prev = baseline.players.find(v => v.id === p.id);
       if (!prev) {
-        db.run('INSERT INTO Players (AccountID,Slot,FirstName,LastName,NameCheck,HP,XCoordinate,YCoordinate,ZCoordinate,Angle,AppearanceFlag,TutorialFlag,Quests,SkywayLocationFlag,FirstUseFlag) VALUES (?,?,?,?,1,?,?,?,?,0,1,1,?,?,?)', [Number(p.profile.AccountID), Number(p.profile.Slot), String(p.profile.FirstName), String(p.profile.LastName), 925 + 75 * Number(p.profile.Level), Number(p.profile.XCoordinate), Number(p.profile.YCoordinate), Number(p.profile.ZCoordinate), new Uint8Array(128), new Uint8Array(16), new Uint8Array(16)]);
-        ids.set(p.id, number(rows(db, 'SELECT last_insert_rowid()')[0][0]));
+        // Schema defaults supply timestamps and CurrentMissionID.
+        db.run('INSERT INTO Players (AccountID,Slot,FirstName,LastName,NameCheck,HP,XCoordinate,YCoordinate,ZCoordinate,Angle,AppearanceFlag,TutorialFlag,Quests,SkywayLocationFlag,FirstUseFlag) VALUES (?,?,?,?,1,?,?,?,?,130,1,1,?,?,?)', [Number(p.profile.AccountID), Number(p.profile.Slot), String(p.profile.FirstName), String(p.profile.LastName), 925 + 75 * Number(p.profile.Level), Number(p.profile.XCoordinate), Number(p.profile.YCoordinate), Number(p.profile.ZCoordinate), new Uint8Array(128), new Uint8Array(16), new Uint8Array(16)]);
+        const id = number(rows(db, 'SELECT last_insert_rowid()')[0][0]);
+        if (id < 1 || id > 2147483647) throw new Error('The database has exhausted the server\'s character ID range.');
+        ids.set(p.id, id);
+        for (const item of characterCreationEquipment(build)) db.run('INSERT INTO Inventory (PlayerID,Slot,ID,Type,Opt,TimeLimit) VALUES (?,?,?,?,1,0)', [id, item.slot, item.id, item.type]);
       } else ids.set(p.id, p.id);
     }
     const resolve = (id: number) => ids.get(id) ?? id;

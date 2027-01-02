@@ -2,6 +2,7 @@ import type { Area, CodeIndexEntry, InfectedZone, Mission, MissionIndexEntry, Na
 import type { EditorCatalog, EditorMission } from './playerEditor';
 import { loadChunk } from './useEntity';
 import { classifyMissionOrigins } from './playerMissionOrigins';
+import { buildFamilyForBuild } from './buildFamily';
 export interface EditorPosition {
   name: string;
   area: string;
@@ -60,7 +61,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
     z: n.z
   })));
   const nanoList = Object.values(nanos) as Nano[];
-  const academy = build !== 'retrobution' && (build.match(/\d{8}/)?.[0] ?? '') >= '20110213';
+  const academy = buildFamilyForBuild(build) === 'academy-beta';
   const mandatory = academy ? [] : Object.values(await loadChunk('beta-20100104', 'nanos', 0)) as Nano[];
   // New generated editor metadata preserves raw objective array positions and registration IDs.
   const response = await fetch(`/data/${build}/player-editor.json`);
@@ -112,7 +113,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
   };
 }
 export function editorSpawn(data: PlayerEditorData, build: string): EditorPosition | undefined {
-  const academy = build !== 'retrobution' && (build.match(/\d{8}/)?.[0] ?? '') >= '20110213';
+  const academy = buildFamilyForBuild(build) === 'academy-beta';
   const area = academy ? 'sector-v-the-suburbs' : 'sector-v-the-future';
   return data.positions.find(p => p.area === area && p.name === 'Computress') ?? data.positions.find(p => p.area === area) ?? data.positions[0];
 }

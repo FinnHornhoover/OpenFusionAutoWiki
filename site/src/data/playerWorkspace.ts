@@ -3,6 +3,7 @@ import type { CharacterRoster } from './characterRoster';
 import { applyNanoLevelRules, completeNanoMissionPrerequisites, completeNanoRewards, emptyMissionEdits, newEditorPlayer, playerName, uncompleteNanoRewards, type EditorPlayer, type EditorSnapshot } from './playerEditor';
 import { editorSpawn, type PlayerEditorData } from './playerEditorCatalog';
 import { prepareMissionExport } from './playerMissionEdits';
+import { characterCreationDefaults } from './playerCreation';
 
 export type PortablePlayer = Omit<EditorPlayer, 'id' | 'profile' | 'friends' | 'blocks'> & {
   profile: Omit<EditorPlayer['profile'], 'AccountID' | 'Slot'>;
@@ -25,10 +26,9 @@ export function defaultPortablePlayer(name: string, data: PlayerEditorData, buil
   if (!position) throw new Error('No known spawn point is available for this build.');
   let player = newEditorPlayer(0, 0, 0, position);
   player = completeNanoRewards(applyNanoLevelRules(player, data.catalog), data.catalog.nanos.filter(n => n.mandatory && n.level <= 1).map(n => n.id), data.catalog);
-  if (data.catalog.nanos.some(n => n.mandatory)) {
-    player.missions![0] |= 3;
-    player.profile.Nano1 = player.nanos.find(n => n.id === 1)?.id ?? 0;
-  }
+  const defaults = characterCreationDefaults(build);
+  for (const id of defaults.completedMissions) player.missions![(id - 1) >> 3] |= 1 << ((id - 1) & 7);
+  player.profile.Nano1 = player.nanos.find(n => n.id === defaults.equippedNano)?.id ?? 0;
   return setPortableName(portablePlayer(player, new Map()), name);
 }
 export function reconcilePlayerWorkspace(workspace: PlayerWorkspace, roster: CharacterRoster, data: PlayerEditorData, build: string): PlayerWorkspace {
@@ -87,4 +87,22 @@ export function preparePlayerExport(document: PortablePlayer, target: EditorPlay
     })
   };
   return { player, warnings };
+}
+
+/** Rebase a full snapshot for a new database record. */
+export function prepareNewPlayerExport(document: PortablePlayer, id: number, account: number, slot: number, data: PlayerEditorData, build: string): { player: EditorPlayer; warnings: string[] } {
+  const target = newEditorPlayer(id, account, slot, { x: Number(document.profile.XCoordinate), y: Number(document.profile.YCoordinate), z: Number(document.profile.ZCoordinate) });
+  target.profile.FirstName = document.profile.FirstName;
+  target.profile.LastName = document.profile.LastName;
+  const source = structuredClone(document);
+  source.appearance ??= target.appearance;
+  source.missions ??= target.missions;
+  source.skyways ??= target.skyways;
+  // Apply tutorial completions unless explicitly edited.
+  if (!source.missionEdits?.resetAll) for (const mission of characterCreationDefaults(build).completedMissions) {
+    if (!source.missionEdits?.completionIds.includes(mission)) source.missions![(mission - 1) >> 3] |= 1 << ((mission - 1) & 7);
+  }
+  // resetAll copies completion flags and restarts active missions at their initial tasks.
+  source.missionEdits = { ...emptyMissionEdits(), resetAll: true };
+  return preparePlayerExport(source, target, data);
 }

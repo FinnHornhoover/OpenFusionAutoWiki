@@ -9,10 +9,10 @@ import { playerName, supportsBoosters, type EditorSnapshot } from '../data/playe
 import { PlayerDatabaseClient } from '../data/playerDatabaseClient';
 import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEditorCatalog';
 import { importPlayerJson, playerJson } from '../data/playerJson';
-import { databasePlayerDocument, preparePlayerExport, type PortablePlayer } from '../data/playerWorkspace';
+import { databasePlayerDocument, prepareNewPlayerExport, preparePlayerExport, workspacePlayer, type PortablePlayer } from '../data/playerWorkspace';
 import { convertPlayer } from '../data/playerTransfer';
 import { useManifest } from '../data/useManifest';
-import { accountLayoutChanges, accountLayoutProblems, initialAccountLayout, type PlayerAccountLayout } from '../data/playerAccountExport';
+import { accountLayoutChanges, accountLayoutProblems, initialAccountLayout, withNewAccountCharacters, type PlayerAccountLayout } from '../data/playerAccountExport';
 
 interface Props {
   mode: 'import' | 'export'; build: string; opener: HTMLElement; data: PlayerEditorData;
@@ -28,11 +28,24 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
   const [selected, setSelected] = useState<string[]>([]), [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState('');
   const client = useRef<PlayerDatabaseClient | null>(null), handle = useRef<DatabaseFileHandle | undefined>();
+  const creationIds = useRef(new Map<string, number>());
   const alive = useRef(true), generation = useRef(0);
   useEffect(() => { alive.current = true; return () => { alive.current = false; generation.current++; client.current?.close(); }; }, []);
   const reset = () => { generation.current++; client.current?.close(); client.current = null; handle.current = undefined; setSnapshot(null); setAccountLayout(null); setSelected([]); setError(''); setFile(null); setQuery(''); };
-  const matches = characters.map(c => ({ character: c, players: snapshot?.players.filter(p => ignKey(playerName(p)) === ignKey(c.name)) ?? [] }));
-  const exports = matches.filter(m => m.players.length === 1 && selected.includes(m.character.id));
+  const matches = characters.map(c => {
+    const players = snapshot?.players.filter(p => ignKey(playerName(p)) === ignKey(c.name)) ?? [];
+    if (!creationIds.current.has(c.id)) creationIds.current.set(c.id, -creationIds.current.size - 1);
+    return { character: c, players, newPlayer: players.length ? undefined : workspacePlayer(c.player, creationIds.current.get(c.id)!, []) };
+  });
+  const exports = matches.filter(m => m.players.length <= 1 && selected.includes(m.character.id));
+  const newPlayers = exports.flatMap(match => match.newPlayer ? [match.newPlayer] : []);
+  const newIds = newPlayers.map(player => player.id).join(',');
+  // The shared roster can change in another tab while this dialog is open.
+  useEffect(() => { setAccountLayout(layout => layout && withNewAccountCharacters(layout, newIds ? newIds.split(',').map(Number) : [])); }, [newIds]);
+  const selectExports = (ids: string[]) => {
+    setSelected(ids);
+    setAccountLayout(layout => layout && withNewAccountCharacters(layout, matches.filter(match => ids.includes(match.character.id) && match.newPlayer).map(match => match.newPlayer!.id)));
+  };
   const loadDatabase = async (file: File, picked?: DatabaseFileHandle) => {
     reset(); setLoading(true);
     const current = generation.current, database = new PlayerDatabaseClient(); client.current = database;
@@ -49,10 +62,14 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
     } catch (e) { if (alive.current && generation.current === current) { database.close(); client.current = null; setError(e instanceof Error ? e.message : 'Could not open database.'); } return false; }
     finally { if (alive.current && generation.current === current) setLoading(false); }
   };
-  const prepared = exports.map(m => ({ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], data) }));
+  const prepared = exports.flatMap(m => {
+    if (m.players.length === 1) return [{ name: m.character.name, ...preparePlayerExport(m.character.player, m.players[0], data) }];
+    const home = m.newPlayer && accountLayout?.homes[m.newPlayer.id];
+    return home && m.newPlayer ? [{ name: m.character.name, ...prepareNewPlayerExport(m.character.player, m.newPlayer.id, home.account, home.slot, data, build) }] : [];
+  });
   const warnings = prepared.flatMap(p => p.warnings.map(w => `${p.name}: ${w}`));
   const layoutChanges = snapshot && accountLayout ? accountLayoutChanges(snapshot, accountLayout) : { accounts: [], placements: [], deletedAccounts: [] };
-  const layoutProblems = mode === 'export' && snapshot && accountLayout ? accountLayoutProblems(snapshot, accountLayout) : [];
+  const layoutProblems = mode === 'export' && snapshot && accountLayout ? accountLayoutProblems({ ...snapshot, players: [...snapshot.players, ...newPlayers] }, accountLayout) : [];
   const accountChanges = layoutChanges.accounts.length > 0 || Boolean(layoutChanges.placements?.length) || Boolean(layoutChanges.deletedAccounts?.length);
   const deletedAccounts = format === 'database' && mode === 'export' && accountLayout ? accountLayout.accounts.filter(account => accountLayout.deletedAccounts.includes(account.id)) : [];
   const count = mode === 'export' ? exports.length : selected.length;
@@ -106,7 +123,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
       <fieldset disabled={busy || loading} className="planner-transfer-fields">
         <label>Format<select className="styled-select" value={format} onChange={event => { reset(); setFormat(event.target.value as typeof format); }}><option value="json">JSON</option><option value="database">Local Server Database</option></select></label>
         {format === 'json' ? mode === 'import' && <label>JSON file<input type="file" accept=".json,application/json" aria-label="Import player JSON" onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); }} /></label> : <>
-          {mode === 'import' ? <small className="planner-database-note">Make sure your server is stopped.</small> : <ol className="planner-database-note planner-database-instructions"><li>Make sure your server is stopped.</li><li>Back up your database.db.</li><li>Select your database.db and the matching characters to export.</li><li>Export and save over your database.db, or replace it with the downloaded file.</li></ol>}
+          {mode === 'import' ? <small className="planner-database-note">Make sure your server is stopped.</small> : <ol className="planner-database-note planner-database-instructions"><li>Make sure your server is stopped.</li><li>Back up your database.db.</li><li>Select your database.db, then choose characters to update or create and their account slots.</li><li>Export and save over your database.db, or replace it with the downloaded file.</li></ol>}
           <DatabaseFilePicker build={build} label="Database file" disabled={busy || loading} remember={false} autoLoad={!snapshot} onSelect={loadDatabase} />
           {loading && <p role="status">Opening database…</p>}
           {snapshot && mode === 'import' && <>
@@ -115,7 +132,7 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
             <label>Players<input type="search" aria-label="Search database players" placeholder="Search player names or IDs" value={query} onChange={event => setQuery(event.target.value)} /></label>
             <div className="planner-database-choices" role="group" aria-label="Database players">{snapshot.players.filter(p => `${playerName(p)} ${p.id}`.toLowerCase().includes(query.toLowerCase())).map(p => <label key={p.id} className="planner-database-choice"><input type="checkbox" checked={selected.includes(String(p.id))} onChange={() => toggle(String(p.id))} /><span><strong>{playerName(p)}</strong><small>ID {p.id} / Lv {p.profile.Level} / {characters.some(c => ignKey(c.name) === ignKey(playerName(p))) ? 'Replace matching character' : 'New character'}</small></span></label>)}</div>
           </>}
-          {snapshot && accountLayout && mode === 'export' && <PlayerAccountExport snapshot={snapshot} layout={accountLayout} onChange={setAccountLayout} matches={matches} selected={selected} onSelectedChange={setSelected} />}
+          {snapshot && accountLayout && mode === 'export' && <PlayerAccountExport snapshot={snapshot} layout={accountLayout} onChange={setAccountLayout} matches={matches} selected={selected} onSelectedChange={selectExports} />}
           {layoutProblems.length > 0 && <ul className="player-account-problems" role="alert">{layoutProblems.map(problem => <li key={problem}>{problem}</li>)}</ul>}
           {warnings.length > 0 && <details><summary>Export adjustments ({warnings.length})</summary><ul>{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
         </>}
