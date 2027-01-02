@@ -1,9 +1,16 @@
 import { requireCharacterName } from './characterName';
-import { csvRows, emptyPlan, importPlanCsv, planCsv, restorePlan, type PlannerCharacter, type PlannerContainer, type PlannerState } from './inventoryPlanner';
+import { csvRows, emptyPlan, importPlanCsv, planCsv, plannerContainers, restorePlan, type PlannerCharacter, type PlannerContainer, type PlannerState } from './inventoryPlanner';
 
 export interface ImportedPlannerCharacter { name?: string; plan: PlannerState }
 export const normalizeIgn = (name: string): string => name.trim().replace(/\s+/g, ' ');
 export const ignKey = (name: string): string => normalizeIgn(name).toLowerCase();
+export const plannerStorageKey = (build: string): string => `inventory-planner:v2:${build}`;
+
+export function readInventoryWorkspace(build: string, items?: ReadonlyMap<string, unknown>): PlannerState | undefined {
+  const saved = localStorage.getItem(plannerStorageKey(build)) ?? localStorage.getItem(`inventory-planner:v1:${build}`);
+  if (!saved) return;
+  return restorePlannerCharacters(JSON.parse(saved), plannerContainers(build), items, build);
+}
 
 /** The active character's live slots are authoritative; inactive slots remain untouched. */
 export function plannerCharacters(state: PlannerState): PlannerCharacter[] {
@@ -21,7 +28,7 @@ function nextNumber(state: PlannerState): number {
   return Math.max(state.nextCharacterNumber ?? 1, ...plannerCharacters(state).map(character => Number(/^Avatar (\d+)$/.exec(character.name)?.[1] ?? 0) + 1));
 }
 
-export function restorePlannerCharacters(value: unknown, containers: PlannerContainer[], items: ReadonlyMap<string, unknown>, build: string): PlannerState {
+export function restorePlannerCharacters(value: unknown, containers: PlannerContainer[], items: ReadonlyMap<string, unknown> | undefined, build: string): PlannerState {
   const base = restorePlan(value, containers, items, build);
   const saved = value && typeof value === 'object' ? value as Partial<PlannerState> : {};
   const characters: PlannerCharacter[] = [], ids = new Set<string>(), names = new Set<string>();
@@ -46,9 +53,10 @@ export function selectPlannerCharacter(state: PlannerState, id: string): Planner
   return characters.some(character => character.id === id) ? withCharacters(state, characters, id) : state;
 }
 
-export function addPlannerCharacter(state: PlannerState, containers: PlannerContainer[]): PlannerState {
-  const number = nextNumber(state), plan = emptyPlan(containers);
-  const character: PlannerCharacter = { id: crypto.randomUUID(), name: `Avatar ${number}`, slots: plan.slots };
+export function addPlannerCharacter(state: PlannerState, containers: PlannerContainer[], options?: { character: Pick<PlannerCharacter, 'id' | 'name'>; copyFrom: string }): PlannerState {
+  const number = nextNumber(state), source = options && plannerCharacters(state).find(character => character.id === options.copyFrom);
+  const plan = source ? structuredClone({ slots: source.slots, slotMetadata: source.slotMetadata }) : emptyPlan(containers);
+  const character: PlannerCharacter = { id: options?.character.id ?? crypto.randomUUID(), name: options?.character.name ?? `Avatar ${number}`, slots: plan.slots, slotMetadata: plan.slotMetadata };
   return { ...withCharacters(state, [...plannerCharacters(state), character], character.id), nextCharacterNumber: number + 1 };
 }
 

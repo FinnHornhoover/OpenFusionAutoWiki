@@ -19,9 +19,9 @@ export function readCharacterRoster(build: string): CharacterRoster {
   memory.set(build, result);
   return result;
 }
-export function writeCharacterRoster(build: string, roster: CharacterRoster): void {
+export function writeCharacterRoster(build: string, roster: CharacterRoster, options?: { requirePersistence: boolean }): void {
+  try { localStorage.setItem(key(build), JSON.stringify(roster)); } catch (error) { if (options?.requirePersistence) throw error; }
   memory.set(build, roster);
-  try { localStorage.setItem(key(build), JSON.stringify(roster)); } catch { /* Keep the shared roster in memory. */ }
   window.dispatchEvent(new CustomEvent(eventName, { detail: build }));
 }
 export function useCharacterRoster(build: string) {

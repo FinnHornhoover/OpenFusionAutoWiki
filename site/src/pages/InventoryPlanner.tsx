@@ -12,8 +12,9 @@ import InventoryCharacters from '../components/InventoryCharacters';
 import { PlannerHistoryControls, PlannerTransferControls, PlannerScrollFades } from '../components/PlannerUi';
 import { readCharacterRoster, useCharacterRoster, writeCharacterRoster } from '../data/characterRoster';
 import { reconcileInventoryRoster } from '../data/inventoryRoster';
-import { addPlannerCharacter, characterPlanCsv, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, renamePlannerCharacter, restorePlannerCharacters, selectPlannerCharacter } from '../data/inventoryCharacters';
-import { deleteCharacterFromHistory, plannerContents, recordPlannerChange, redoPlannerChange, samePlannerContents, undoPlannerChange, type PlannerHistory } from '../data/inventoryHistory';
+import { addPlannerCharacter, characterPlanCsv, importCharacterPlanCsv, importPlannerCharacters, plannerCharacters, plannerStorageKey, readInventoryWorkspace, renamePlannerCharacter, restorePlannerCharacters, selectPlannerCharacter } from '../data/inventoryCharacters';
+import { deleteCharacterFromHistory, keepAddedCharacters, plannerContents, recordPlannerChange, redoPlannerChange, samePlannerContents, undoPlannerChange, type PlannerHistory } from '../data/inventoryHistory';
+import { copySharedCharacter } from '../data/characterCopy';
 import type { ItemIndexEntry, ItemSet, ItemSetIndexEntry } from '../data/types';
 import { useIndex } from '../data/useIndex';
 import { useBuildEntry } from '../data/useBuildEntry';
@@ -80,12 +81,13 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
   const drops = useIndex<PlannerDropSource>(build, 'inventory-planner-drops');
   const containers = useMemo(() => plannerContainers(build), [build]);
   const roster = useCharacterRoster(build);
-  const storageKey = `inventory-planner:v2:${build}`;
+  const storageKey = plannerStorageKey(build);
   const [storageError, setStorageError] = useState(false);
   const [history, setHistory] = useState<PlannerHistory>(() => {
-    let saved: unknown = null;
-    try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(`inventory-planner:v1:${build}`) ?? 'null'); } catch { /* Start a usable empty plan if storage is unavailable. */ }
-    const present = reconcileInventoryRoster(restorePlannerCharacters(saved, containers, new Map(items.map(item => [item.id, item])), build), readCharacterRoster(build), containers);
+    const itemMap = new Map(items.map(item => [item.id, item]));
+    let saved: PlannerState | undefined;
+    try { saved = readInventoryWorkspace(build, itemMap); } catch { /* Start a usable empty plan if storage is unavailable. */ }
+    const present = reconcileInventoryRoster(saved ?? restorePlannerCharacters(null, containers, itemMap, build), readCharacterRoster(build), containers);
     return { past: [], present, future: [] };
   });
   // A development hot reload can retain snapshots from the old workspace-history format.
@@ -100,8 +102,11 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
       if (JSON.stringify(current.map(({ id, name }) => ({ id, name }))) === JSON.stringify(roster.characters)) return previous;
       let pruned = previous;
       for (const removed of current.filter(c => !roster.characters.some(r => r.id === c.id))) pruned = deleteCharacterFromHistory(pruned, removed.id, new Map(items.map(item => [item.id, item])));
-      return { past: pruned.past, future: pruned.future,
-        present: reconcileInventoryRoster(previous.present, roster, containers) };
+      let saved: PlannerState | undefined;
+      try { saved = readInventoryWorkspace(build); } catch { /* Use the current plan when storage cannot be read. */ }
+      const added = saved ? plannerCharacters(saved).filter(character => roster.characters.some(c => c.id === character.id) && !current.some(c => c.id === character.id)) : [];
+      const present = reconcileInventoryRoster({ ...previous.present, characters: [...current, ...added] }, roster, containers);
+      return keepAddedCharacters(pruned, present);
     });
   }, [roster, containers, items]);
   function publishNames(next: PlannerState) {
@@ -928,10 +933,15 @@ function Planner({ build, items, sets, setsError }: { build: string; items: Item
           cancelSort(); finishDrag(); cancelMarquee(); setSelection(null); setEditRequest(null); setMessage('');
           setHistory(previous => ({ ...previous, present: selectPlannerCharacter(previous.present, id) }));
         }}
-        onAdd={() => {
+        onAdd={source => {
           cancelSort(); finishDrag(); cancelMarquee(); setSelection(null); setEditRequest(null); setMessage('');
-          const next = addPlannerCharacter(plan, containers);
-          publishNames(next); setHistory(previous => ({ ...previous, present: next }));
+          if (source) {
+            const next = copySharedCharacter(build, source, { inventory: plan });
+            setHistory(previous => keepAddedCharacters(previous, next.inventory));
+          } else {
+            const next = addPlannerCharacter(plan, containers);
+            publishNames(next); setHistory(previous => ({ ...previous, present: next }));
+          }
         }}
         onRename={renameCharacter}
         onDelete={id => {

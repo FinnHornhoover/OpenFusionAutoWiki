@@ -10,6 +10,14 @@ export interface PlannerContents {
 export interface PlannerHistory { past: PlannerContents[]; present: PlannerState; future: PlannerContents[] }
 type ItemMap = ReadonlyMap<string, { typeId: number }>;
 
+/** Add new character contents to existing snapshots without creating a history entry. */
+export function keepAddedCharacters(history: PlannerHistory, present: PlannerState): PlannerHistory {
+  const existing = new Set(plannerCharacters(history.present).map(character => character.id));
+  const added = Object.fromEntries(plannerCharacters(present).filter(character => !existing.has(character.id)).map(character => [character.id, { slots: character.slots, slotMetadata: character.slotMetadata }]));
+  const extend = (snapshot: PlannerContents) => ({ ...snapshot, characters: { ...snapshot.characters, ...added } });
+  return { present, past: history.past.map(extend), future: history.future.map(extend) };
+}
+
 /** History holds item contents only. Names, character membership and selection stay live. */
 export function plannerContents(state: PlannerState): PlannerContents {
   return { staging: state.staging, stagingOffsets: state.stagingOffsets,

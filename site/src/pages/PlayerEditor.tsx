@@ -11,8 +11,8 @@ import { ignKey } from '../data/inventoryCharacters';
 import { applyNanoProgression, completeNanoMissionPrerequisites, type EditorPlayer } from '../data/playerEditor';
 import { trackMissionChanges } from '../data/playerMissionEdits';
 import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEditorCatalog';
-import { portablePlayer, reconcilePlayerWorkspace, setPortableName, workspacePlayer, type PlayerWorkspace, type PortablePlayer } from '../data/playerWorkspace';
-import { validatePortablePlayer } from '../data/playerValidation';
+import { playerStorageKey, portablePlayer, readPlayerWorkspace, reconcilePlayerWorkspace, setPortableName, workspacePlayer, type PlayerWorkspace, type PortablePlayer } from '../data/playerWorkspace';
+import { copySharedCharacter } from '../data/characterCopy';
 import type { PlayerStatsRow } from '../data/types';
 import { useBuildEntry } from '../data/useBuildEntry';
 import { useIndex } from '../data/useIndex';
@@ -21,14 +21,11 @@ import './PlayerEditor.css';
 interface Edit { id: string; before: PortablePlayer; after: PortablePlayer }
 function Editor({ build }: { build: string }) {
   const entry = useBuildEntry(build), roster = useCharacterRoster(build), stats = useIndex<PlayerStatsRow>(build, 'player-stats');
-  const storageKey = `player-editor:v1:${build}`;
+  const storageKey = playerStorageKey(build);
   const [workspace, setWorkspace] = useState<PlayerWorkspace>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as PlayerWorkspace | null;
-      if (saved && typeof saved.selected === 'string' && saved.players && typeof saved.players === 'object') {
-        for (const player of Object.values(saved.players)) validatePortablePlayer(player);
-        return saved;
-      }
+      const saved = readPlayerWorkspace(build);
+      if (saved) return saved;
     } catch { /* Start with usable defaults if storage is unavailable or invalid. */ }
     return { selected: '', players: {} };
   });
@@ -72,7 +69,10 @@ function Editor({ build }: { build: string }) {
   useEffect(() => {
     if (!data) return;
     setWorkspace(previous => {
-      const next = reconcilePlayerWorkspace(previous, roster, data, build);
+      let saved: PlayerWorkspace | undefined;
+      try { saved = readPlayerWorkspace(build); } catch { /* Use the current workspace when storage cannot be read. */ }
+      const added = Object.fromEntries(roster.characters.flatMap(character => !previous.players[character.id] && saved?.players[character.id] ? [[character.id, saved.players[character.id]]] : []));
+      const next = reconcilePlayerWorkspace({ ...previous, players: { ...previous.players, ...added } }, roster, data, build);
       for (const c of roster.characters) {
         const player = next.players[c.id];
         const profile = applyPlayerProfileRules(workspacePlayer(player, 0, []), stats.rows ?? []).profile;
@@ -136,7 +136,15 @@ function Editor({ build }: { build: string }) {
     <header className="planner-control-panel player-editor-toolbar">
       <div className="planner-header-controls"><div className="planner-actions" role="group" aria-label="Player editor actions"><PlannerHistoryControls canUndo={canUndo} canRedo={canRedo} onUndo={() => history(false)} onRedo={() => history(true)} /><PlannerTransferControls importDisabled={!data} exportDisabled={!data || !active} onImport={event => setTransfer({ mode: 'import', opener: event.currentTarget })} onExport={event => setTransfer({ mode: 'export', opener: event.currentTarget })} /></div></div>
       <InventoryCharacters controls="player-editor-sections" characters={roster.characters} active={activeName?.id ?? roster.characters[0].id} deleteDescription={`Delete player settings for ${activeName?.name ?? roster.characters[0].name}?`} onSelect={id => setWorkspace(previous => ({ ...previous, selected: id }))}
-        onAdd={() => { const next = addRosterCharacter(readCharacterRoster(build)); writeCharacterRoster(build, next); setWorkspace(previous => ({ ...previous, selected: next.characters.at(-1)!.id })); }}
+        onAdd={source => {
+          if (source) {
+            const next = copySharedCharacter(build, source, { player: workspace });
+            setWorkspace(next.player!);
+          } else {
+            const next = addRosterCharacter(readCharacterRoster(build)); writeCharacterRoster(build, next);
+            setWorkspace(previous => ({ ...previous, selected: next.characters.at(-1)!.id }));
+          }
+        }}
         onRename={(id, name) => writeCharacterRoster(build, renameRosterCharacter(readCharacterRoster(build), id, name))}
         onDelete={id => { const next = deleteRosterCharacter(readCharacterRoster(build), id); writeCharacterRoster(build, next); setWorkspace(previous => { const players = { ...previous.players }; delete players[id]; return { players, selected: previous.selected === id ? next.characters[0].id : previous.selected }; }); setPast(h => h.filter(v => v.id !== id)); setFuture(h => h.filter(v => v.id !== id)); }} />
     </header>

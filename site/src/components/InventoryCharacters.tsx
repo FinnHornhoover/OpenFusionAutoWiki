@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PlannerCharacterControls, PlannerIconButton, PlannerTrashButton } from './PlannerUi';
+import { PlannerCharacterControls, PlannerDialog, PlannerIconButton, PlannerTrashButton } from './PlannerUi';
 import { characterName } from '../data/characterName';
 import type { PlannerCharacter } from '../data/inventoryPlanner';
 
@@ -10,9 +10,29 @@ interface Props {
   controls?: string;
   active: string;
   onSelect: (id: string) => void;
-  onAdd: () => void;
+  onAdd: (copyFrom?: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+}
+
+function AddCharacterDialog({ characters, opener, onCancel, onAdd }: {
+  characters: Props['characters']; opener: HTMLElement; onCancel: () => void; onAdd: Props['onAdd'];
+}) {
+  const [source, setSource] = useState(''), [error, setError] = useState('');
+  return <PlannerDialog title="Add character" className="planner-character-dialog" opener={opener} onClose={onCancel}>
+    <form onSubmit={event => {
+      event.preventDefault();
+      try { onAdd(source || undefined); onCancel(); }
+      catch (error) { setError(error instanceof Error ? error.message : 'Could not add character.'); }
+    }}>
+      <div className="planner-fields"><label>Copy from<select className="styled-select" aria-label="Copy character from" value={source} onChange={event => { setSource(event.target.value); setError(''); }}>
+        <option value="">None — New character</option>
+        {characters.map(character => <option key={character.id} value={character.id}>{character.name}</option>)}
+      </select></label></div>
+      {error && <p role="alert">{error}</p>}
+      <div className="planner-sort-actions"><button type="button" onClick={onCancel}>Cancel</button><button type="submit">Add character</button></div>
+    </form>
+  </PlannerDialog>;
 }
 
 function DeleteCharacterDialog({ character, description, opener, onCancel, onConfirm }: {
@@ -68,13 +88,14 @@ function RenameCharacterDialog({ character, opener, onCancel, onRename }: {
 
 export default function InventoryCharacters({ characters, active, onSelect, onAdd, onRename, onDelete, deleteDescription, controls = 'planner-character-storage' }: Props) {
   const character = characters.find(character => character.id === active)!;
-  const [request, setRequest] = useState<{ type: 'rename' | 'delete'; opener: HTMLElement } | null>(null);
+  const [request, setRequest] = useState<{ type: 'add' | 'rename' | 'delete'; opener: HTMLElement } | null>(null);
   useEffect(() => { setRequest(null); }, [character.id]);
   return <section className="planner-characters" aria-label="Planner characters">
-    <PlannerCharacterControls characters={characters} active={active} onSelect={onSelect} onAdd={onAdd} controls={controls}
+    <PlannerCharacterControls characters={characters} active={active} onSelect={onSelect} onAdd={event => setRequest({ type: 'add', opener: event.currentTarget })} controls={controls}
       beforeSelect={<PlannerIconButton icon="edit" label="Edit character name" className="planner-character-edit"
         onClick={event => setRequest({ type: 'rename', opener: event.currentTarget })} />}
       afterSelect={<PlannerTrashButton label="Delete character" onClick={event => setRequest({ type: 'delete', opener: event.currentTarget })} />} />
+    {request?.type === 'add' && <AddCharacterDialog characters={characters} opener={request.opener} onCancel={() => setRequest(null)} onAdd={onAdd} />}
     {request?.type === 'rename' && <RenameCharacterDialog character={character} opener={request.opener} onCancel={() => setRequest(null)} onRename={onRename} />}
     {request?.type === 'delete' && <DeleteCharacterDialog description={deleteDescription} character={character} opener={request.opener} onCancel={() => setRequest(null)} onConfirm={() => { onDelete(character.id); setRequest(null); }} />}
   </section>;

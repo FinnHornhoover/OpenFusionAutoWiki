@@ -51,7 +51,7 @@ export function PlannerTransferControls({ onImport, onExport, importDisabled, ex
 }
 
 export function PlannerCharacterControls({ characters, active, onSelect, onAdd, beforeSelect, afterSelect, disabled, controls }: {
-  characters: { id: string; name: string }[]; active: string; onSelect: (id: string) => void; onAdd: () => void; beforeSelect?: ReactNode; afterSelect?: ReactNode; disabled?: boolean; controls?: string;
+  characters: { id: string; name: string }[]; active: string; onSelect: (id: string) => void; onAdd: MouseEventHandler<HTMLButtonElement>; beforeSelect?: ReactNode; afterSelect?: ReactNode; disabled?: boolean; controls?: string;
 }) {
   return <div className="planner-character-buttons">
     <PlannerIconButton icon="add" label="Add character" className="planner-character-add" disabled={disabled} onClick={onAdd} />

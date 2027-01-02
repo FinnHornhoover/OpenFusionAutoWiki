@@ -4,6 +4,7 @@ import { applyNanoLevelRules, completeNanoMissionPrerequisites, completeNanoRewa
 import { editorSpawn, type PlayerEditorData } from './playerEditorCatalog';
 import { prepareMissionExport } from './playerMissionEdits';
 import { characterCreationDefaults } from './playerCreation';
+import { validatePortablePlayer } from './playerValidation';
 
 export type PortablePlayer = Omit<EditorPlayer, 'id' | 'profile' | 'friends' | 'blocks'> & {
   profile: Omit<EditorPlayer['profile'], 'AccountID' | 'Slot'>;
@@ -11,6 +12,21 @@ export type PortablePlayer = Omit<EditorPlayer, 'id' | 'profile' | 'friends' | '
   blocks: string[];
 };
 export interface PlayerWorkspace { selected: string; players: Record<string, PortablePlayer> }
+export const playerStorageKey = (build: string): string => `player-editor:v1:${build}`;
+
+export function readPlayerWorkspace(build: string): PlayerWorkspace | undefined {
+  const saved = localStorage.getItem(playerStorageKey(build));
+  if (!saved) return;
+  const workspace = JSON.parse(saved) as PlayerWorkspace | null;
+  if (workspace === null) return;
+  if (typeof workspace.selected !== 'string' || !workspace.players || typeof workspace.players !== 'object') throw new Error('Could not read saved player settings.');
+  for (const player of Object.values(workspace.players)) validatePortablePlayer(player);
+  return workspace;
+}
+
+export function findWorkspacePlayer(players: PlayerWorkspace['players'], character: CharacterRoster['characters'][number]): PortablePlayer | undefined {
+  return players[character.id] ?? Object.values(players).find(player => ignKey(String(player.profile.FirstName) + ' ' + String(player.profile.LastName)) === ignKey(character.name));
+}
 export function portablePlayer(player: EditorPlayer, names: ReadonlyMap<number, string>): PortablePlayer {
   const { id: _id, profile, friends, blocks, ...values } = structuredClone(player);
   const { AccountID: _account, Slot: _slot, ...fields } = profile;
@@ -35,7 +51,7 @@ export function reconcilePlayerWorkspace(workspace: PlayerWorkspace, roster: Cha
   const players = { ...workspace.players };
   for (const c of roster.characters) {
     // Retain private documents when a name is removed from the other editor.
-    const old = players[c.id] ?? Object.values(players).find(p => ignKey(String(p.profile.FirstName) + ' ' + String(p.profile.LastName)) === ignKey(c.name));
+    const old = findWorkspacePlayer(players, c);
     players[c.id] = old ? setPortableName(old, c.name) : defaultPortablePlayer(c.name, data, build);
   }
   return { players, selected: roster.characters.some(c => c.id === workspace.selected) ? workspace.selected : roster.characters[0].id };
