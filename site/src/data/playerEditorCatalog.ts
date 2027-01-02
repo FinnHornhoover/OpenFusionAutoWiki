@@ -74,6 +74,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
     }[];
     taskQuestItems?: EditorCatalog['taskQuestItems'];
     appearance?: EditorCatalog['appearance'];
+    nanoIds?: Record<number, number>;
     transport?: PlayerEditorData['transport'];
   } : null;
   if (extra?.missions) for (const entry of entries) {
@@ -96,6 +97,7 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
       missions: entries,
       nanos: nanoList.map(n => ({
         id: n.id,
+        databaseId: extra?.nanoIds?.[n.id],
         skills: n.powers.map(p => p.skillId),
         // Buttercup is exempt from Academy level requirements in the editor.
         level: academy && n.name === 'Buttercup' ? 1 : mandatory.find(base => base.id === n.id && base.obtainable !== false)?.awardLevel ?? n.awardLevel,

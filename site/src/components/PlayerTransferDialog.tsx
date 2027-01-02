@@ -11,6 +11,7 @@ import { loadPlayerEditorData, type PlayerEditorData } from '../data/playerEdito
 import { importPlayerJson, playerJson } from '../data/playerJson';
 import { databasePlayerDocument, prepareNewPlayerExport, preparePlayerExport, workspacePlayer, type PortablePlayer } from '../data/playerWorkspace';
 import { convertPlayer } from '../data/playerTransfer';
+import { decodePlayerNanos } from '../data/playerNanoIds';
 import { useManifest } from '../data/useManifest';
 import { accountLayoutChanges, accountLayoutProblems, initialAccountLayout, withNewAccountCharacters, type PlayerAccountLayout } from '../data/playerAccountExport';
 
@@ -50,11 +51,12 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
     reset(); setLoading(true);
     const current = generation.current, database = new PlayerDatabaseClient(); client.current = database;
     try {
-      const result = await database.open(file);
+      const opened = await database.open(file);
       if (!alive.current || generation.current !== current) return false;
-      if (mode === 'export' && result.protocol !== databaseProtocolForBuild(build)) throw new Error('Database build does not match this editor. Switch to the correct build before exporting.');
-      const source = result.protocol === databaseProtocolForBuild(build) ? build : manifest?.find(b => { try { return databaseProtocolForBuild(b.slug) === result.protocol; } catch { return false; } })?.slug;
+      if (mode === 'export' && opened.protocol !== databaseProtocolForBuild(build)) throw new Error('Database build does not match this editor. Switch to the correct build before exporting.');
+      const source = opened.protocol === databaseProtocolForBuild(build) ? build : manifest?.find(b => { try { return databaseProtocolForBuild(b.slug) === opened.protocol; } catch { return false; } })?.slug;
       if (!source) throw new Error('No supported source build matches this database.');
+      const result = mode === 'export' ? { ...opened, players: opened.players.map(player => decodePlayerNanos(player, data.catalog)) } : opened;
       handle.current = picked; setSnapshot(result); setSourceBuild(source); setAccountLayout(initialAccountLayout(result));
       setSelected(mode === 'export' ? characters.filter(c => result.players.filter(p => ignKey(playerName(p)) === ignKey(c.name)).length === 1).map(c => c.id) : []);
       if (picked && source === build) await rememberDatabaseLocation(build, picked);
@@ -94,7 +96,8 @@ export default function PlayerTransferDialog({ mode, build, opener, data, charac
         const notices: string[] = [];
         const chosen = snapshot!.players.filter(p => selected.includes(String(p.id)));
         if (new Set(chosen.map(p => ignKey(playerName(p)))).size !== chosen.length) throw new Error('Selected database characters have duplicate IGNs. Import them separately with distinct names.');
-        const imported = chosen.map(p => {
+        const imported = chosen.map(raw => {
+          const p = decodePlayerNanos(raw, sourceData.catalog);
           let document = databasePlayerDocument(p, snapshot!);
           if (foreign) {
             const converted = convertPlayer(p, sourceData, data, build, 0, 0, 0);

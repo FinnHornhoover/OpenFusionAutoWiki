@@ -53,6 +53,7 @@ export async function normalizePlayerEditor(zipPath: string, slug: string): Prom
     };
     m_pFaceItemTable: AppearanceTable;
     m_pHeadItemTable: AppearanceTable;
+    m_pNanoTable: { m_pNanoData: { m_iNanoNumber: number }[] };
   }>('xdt.json');
   const raw = read<Record<string, RawMission>>('info/mission_info.json');
   if (!raw || !xdt) return;
@@ -96,6 +97,7 @@ export async function normalizePlayerEditor(zipPath: string, slug: string): Prom
   });
   await writeFile(join(dir, 'player-editor.json'), JSON.stringify({
     missions,
+    nanoIds: Object.fromEntries(xdt.m_pNanoTable.m_pNanoData.flatMap((nano, index) => nano.m_iNanoNumber > 0 ? [[nano.m_iNanoNumber, index]] : [])),
     // Keep raw task IDs, including failure branches absent from the display catalog.
     taskQuestItems: Object.fromEntries([...tasks.values()].map(task => [task.m_iHTaskID,
       [...new Set([...(task.m_iSUItem ?? []), ...(task.m_iCSUItemID ?? []), ...(task.m_iSTItemID ?? []), ...(task.m_iFItemID ?? [])].filter(id => id > 0))]

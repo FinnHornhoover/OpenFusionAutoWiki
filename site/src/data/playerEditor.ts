@@ -97,6 +97,7 @@ export interface EditorCatalog {
   missions: EditorMission[];
   nanos: {
     id: number;
+    databaseId?: number;
     skills: number[];
     level: number;
     mandatory: boolean;

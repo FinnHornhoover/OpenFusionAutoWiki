@@ -1,6 +1,7 @@
 import { activeMissionSlots, missionKind, missionSlotGroups } from './playerMissionSlots';
 import { resolveTimeLimit, validTimeLimit } from './inventoryItemMetadata';
 import { characterCreationEquipment } from './playerCreation';
+import { databaseNanoCatalog, encodePlayerNanos } from './playerNanoIds';
 import type { BindParams, Database, SqlValue } from 'sql.js';
 import { InventoryDatabase, databaseProtocolForBuild, type DatabaseItem } from './inventoryDatabase';
 import { appearanceFields, profileFields, type EditorAccount, type EditorCatalog, type EditorExport, type EditorPlayer, type EditorSnapshot } from './playerEditor';
@@ -192,6 +193,7 @@ function validatePlayer(p: EditorPlayer, original: EditorPlayer | undefined, cat
 export function writePlayerDatabase(db: Database, baseline: EditorSnapshot, request: EditorExport, build: string, items: DatabaseItem[]): void {
   const exportedAt = Math.floor(Date.now() / 1000);
   if (baseline.protocol !== databaseProtocolForBuild(build)) throw new Error('Choose a destination database compatible with this build. Import foreign characters through conversion first.');
+  request = { ...request, players: request.players.map(player => encodePlayerNanos(player, request.catalog)), catalog: databaseNanoCatalog(request.catalog) };
   const editedTables = ['players', 'appearances', 'inventory', 'questitems', 'nanos', 'runningquests', 'raceresults', 'redeemedcodes', 'accounts'];
   if (rows(db, "SELECT tbl_name FROM sqlite_master WHERE type='trigger'").some(r => editedTables.includes(String(r[0]).toLowerCase()))) throw new Error('Custom triggers on editable player tables are not supported.');
   if (new Set(request.players.map(p => p.id)).size !== request.players.length || new Set(request.accounts.map(a => a.id)).size !== request.accounts.length) throw new Error('Duplicate export entries.');
