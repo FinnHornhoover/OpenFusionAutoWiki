@@ -3,14 +3,24 @@ import { PlannerButton, PlannerDialog, PlannerPanel, PlannerScroll, PlannerTrash
 import Icon from './Icon';
 import { appearanceFields, completeAllMissions, maskBit, resetAllMissions, setMaskBit, supportsBoosters, unlockEligibleNanos, type EditorPlayer, type ProfileField } from '../data/playerEditor';
 import type { PlayerEditorData } from '../data/playerEditorCatalog';
+import { resetPlayerSection, type PlayerResetSection } from '../data/playerEditorReset';
 import { latestRacingTimeForScore, racingScore } from '../data/racingScore';
-import { appearanceColors, bodyNames, heightNames } from '../data/playerAppearance';
+import { appearanceChoices, appearanceColors, bodyNames, heightNames, randomPlayerAppearance } from '../data/playerAppearance';
 import { activeMissionSlots, canStartMission, missionKind, missionSlotGroups } from '../data/playerMissionSlots';
+import { compareEditorMissions, missionOriginLabel } from '../data/playerMissionOrigins';
 import { availableGuides, TAROS_CAP, WARP_HEIGHT } from '../data/playerProfileRules';
 import { useIndex } from '../data/useIndex';
 import type { Area, ItemIndexEntry, NanoPower, Ref } from '../data/types';
 import { MINIMAP_PX, PX_PER_GAME_UNIT, worldToPx } from '../data/minimapCoords';
 import { MAX_ITEM_INTEGER, type PlannerTimeLimit } from '../data/inventoryItemMetadata';
+
+function ResetAllButton({ player, section, label, data, build, onChange }: {
+  player: EditorPlayer; section: PlayerResetSection; label: string; data: PlayerEditorData; build: string; onChange: (player: EditorPlayer) => void;
+}) {
+  const reset = resetPlayerSection(player, section, data, build);
+  return <PlannerButton type="button" aria-label={`Reset all ${label}`} disabled={reset === player} onClick={() => onChange(reset)}>Reset All</PlannerButton>;
+}
+
 export function EditorDialog({
   title,
   children,
@@ -57,12 +67,14 @@ export function EditorProfile({
   player,
   onChange,
   fmCap,
-  build
+  build,
+  data
 }: {
   player: EditorPlayer;
   onChange: (p: EditorPlayer, identity?: boolean) => void;
   fmCap: number;
   build: string;
+  data: PlayerEditorData;
 }) {
   const npcs = useIndex<Ref>(build, 'npcs');
   const guides = availableGuides(Number(player.profile.Level));
@@ -73,7 +85,7 @@ export function EditorProfile({
       [f]: v
     }
   }, identity);
-  return <PlannerPanel title="Profile"><div className="planner-fields">
+  return <PlannerPanel title="Profile" tools={<ResetAllButton player={player} section="profile" label="Profile" data={data} build={build} onChange={onChange} />}><div className="planner-fields">
     <EditorNumber label="Level" value={Number(player.profile.Level)} min={1} max={36} onChange={v => set('Level', v)} />
     {(['Taros', 'FusionMatter', 'BatteryW', 'BatteryN'] as const).map(f => <EditorNumber key={f} label={{
         Taros: 'Taros',
@@ -96,23 +108,9 @@ export function EditorAppearance({
   onChange: (p: EditorPlayer) => void;
 }) {
   const a = player.appearance;
-  if (!a) return <PlannerPanel title="Appearance"><p>No saved appearance.</p></PlannerPanel>;
-  const retro = build === 'retrobution';
-  const options = (f: typeof appearanceFields[number]): number[] => {
-    const range = (start: number, end: number) => Array.from({
-      length: end - start + 1
-    }, (_, i) => start + i);
-    if (f === 'Gender') return [1, 2];
-    if (f === 'Body') return range(0, 2);
-    if (f === 'Height') return range(0, 4);
-    if (f === 'EyeColor') return range(1, retro ? 10 : 5);
-    if (f === 'HairColor') return range(1, retro ? 54 : 18);
-    if (f === 'SkinColor') return range(1, retro ? 36 : 12);
-    if (f === 'HairStyle' && data.catalog.appearance) return data.catalog.appearance.hairstyles.filter(v => v.gender === a.Gender).map(v => v.id);
-    if (f === 'FaceStyle' && data.catalog.appearance) return data.catalog.appearance.faces.filter(v => v.gender === a.Gender).map(v => v.id);
-    if (f === 'HairStyle') return a.Gender === 1 ? range(1, 23) : range(25, 45);
-    return a.Gender === 1 ? [...range(1, 5), ...(retro ? [11, 13] : [])] : [...range(6, 10), ...(retro ? [12, 14] : [])];
-  };
+  const randomize = <PlannerButton type="button" aria-label="Randomize appearance" onClick={() => onChange({ ...player, appearance: randomPlayerAppearance(build, data.catalog.appearance) })}>Randomize</PlannerButton>;
+  if (!a) return <PlannerPanel title="Appearance" tools={randomize}><p>No saved appearance.</p></PlannerPanel>;
+  const options = (field: typeof appearanceFields[number]) => appearanceChoices(field, a.Gender, build, data.catalog.appearance);
   const colors = appearanceColors(build);
   const set = (f: typeof appearanceFields[number], value: number) => {
     const next = { ...a, [f]: value };
@@ -129,7 +127,7 @@ export function EditorAppearance({
     return <div className={`player-editor-appearance-choice player-editor-appearance-${f}`}><span>{label}</span><div className="player-editor-carousel"><PlannerButton type="button" aria-label={`Previous ${label.toLowerCase()}`} onClick={() => set(f, choices[(index - 1 + choices.length) % choices.length])}>‹</PlannerButton><output>{displayName ?? `Imported (${a[f]})`}</output><PlannerButton type="button" aria-label={`Next ${label.toLowerCase()}`} onClick={() => set(f, choices[(index + 1) % choices.length])}>›</PlannerButton></div></div>;
   };
   const swatches = (f: keyof typeof colors, label: string) => <fieldset className={`player-editor-color-picker player-editor-appearance-${f}`}><legend>{label}</legend><div className="player-editor-swatches">{colors[f].map((color, index) => <button type="button" key={index} className="player-editor-color" style={{ backgroundColor: color }} title={`${label} ${index + 1}`} aria-label={`${label} ${index + 1}`} aria-pressed={a[f] === index + 1} onClick={() => set(f, index + 1)} />)}</div></fieldset>;
-  return <PlannerPanel title="Appearance"><div className="player-editor-appearance">
+  return <PlannerPanel title="Appearance" tools={randomize}><div className="player-editor-appearance">
     <div className="player-editor-genders" role="group" aria-label="Gender">{[[1, 'Boy'], [2, 'Girl']].map(([id, name]) => <PlannerButton type="button" key={id} aria-pressed={a.Gender === id} onClick={() => set('Gender', Number(id))}>{name}</PlannerButton>)}</div>
     <div className="player-editor-appearance-tiles">
       {carousel('Height', 'Height')}{carousel('Body', 'Build')}
@@ -142,10 +140,12 @@ export function EditorAppearance({
 export function EditorPosition({
   player,
   data,
+  build,
   onChange
 }: {
   player: EditorPlayer;
   data: PlayerEditorData;
+  build: string;
   onChange: (p: EditorPlayer) => void;
 }) {
   const clipId = useId();
@@ -164,7 +164,7 @@ export function EditorPosition({
       XCoordinate: Math.round(Math.max(current.x, Math.min(current.x + current.width - 1, nextX))),
       YCoordinate: Math.round(Math.max(current.y, Math.min(current.y + current.height - 1, nextY))), ZCoordinate: WARP_HEIGHT } });
   };
-  return <PlannerPanel title="Position"><label>Area<select className="styled-select" value={area} onChange={e => setArea(e.target.value)}>{data.areas.map(a => <option key={a.id} value={a.id}>{a.fullName}</option>)}</select></label>{map && <svg className="player-editor-map" width={map.width} height={map.height} style={{ width: `min(100%, ${600 * map.width / map.height}px)` }} viewBox={`${map.px} ${map.py} ${map.width} ${map.height}`} role="img" tabIndex={0} aria-label="Choose a position on the map" onClick={e => {
+  return <PlannerPanel title="Position" tools={<ResetAllButton player={player} section="position" label="Position" data={data} build={build} onChange={onChange} />}><label>Area<select className="styled-select" value={area} onChange={e => setArea(e.target.value)}>{data.areas.map(a => <option key={a.id} value={a.id}>{a.fullName}</option>)}</select></label>{map && <svg className="player-editor-map" width={map.width} height={map.height} style={{ width: `min(100%, ${600 * map.width / map.height}px)` }} viewBox={`${map.px} ${map.py} ${map.width} ${map.height}`} role="img" tabIndex={0} aria-label="Choose a position on the map" onClick={e => {
     const transform = e.currentTarget.getScreenCTM();
     if (!transform) return;
     const point = e.currentTarget.createSVGPoint(); point.x = e.clientX; point.y = e.clientY;
@@ -257,10 +257,12 @@ export function EditorBoosters({
 export function EditorNanos({
   player,
   data,
+  build,
   onChange
 }: {
   player: EditorPlayer;
   data: PlayerEditorData;
+  build: string;
   onChange: (p: EditorPlayer) => void;
 }) {
   const slots = ['Nano1', 'Nano2', 'Nano3'] as const;
@@ -276,7 +278,7 @@ export function EditorNanos({
     setSelectedSlot(null);
   };
   const unlocked = unlockEligibleNanos(player, data.catalog);
-  return <PlannerPanel title="Nanos" tools={<PlannerButton type="button" title="Unlock all Nanos available at this level" disabled={unlocked === player} onClick={() => onChange(unlocked)}>Unlock All</PlannerButton>}><div className="player-editor-equipped-nanos" role="group" aria-label="Equipped Nanos">{slots.map((slot, index) => {
+  return <PlannerPanel title="Nanos" tools={<><PlannerButton type="button" title="Unlock all Nanos available at this level" disabled={unlocked === player} onClick={() => onChange(unlocked)}>Unlock All</PlannerButton><ResetAllButton player={player} section="nanos" label="Nanos" data={data} build={build} onChange={onChange} /></>}><div className="player-editor-equipped-nanos" role="group" aria-label="Equipped Nanos">{slots.map((slot, index) => {
     const id = Number(player.profile[slot]), nano = data.nanos.find(n => n.id === id);
     const owned = player.nanos.find(n => n.id === id), power = nano?.powers.find(p => p.skillId === owned?.skill);
     return <PlannerButton key={slot} type="button" className="player-editor-equipped-nano" data-combat-type={nano?.nanoType} aria-pressed={emptySlot === slot} title={id ? `Unequip ${nano?.name ?? `Nano ${id}`}` : `Select empty Nano slot ${index + 1}`} aria-label={id ? `Unequip ${nano?.name ?? `Nano ${id}`} from slot ${index + 1}` : `Nano slot ${index + 1}: Empty`} onClick={() => { if (id) onChange({ ...player, profile: { ...player.profile, [slot]: 0 } }); setSelectedSlot(slot); }}>
@@ -312,9 +314,7 @@ export function EditorMissions({
     [mode, setMode] = useState('all'),
     [type, setType] = useState('all');
   const missions = data.catalog.missions.filter(m => (m.name.toLowerCase().includes(query.toLowerCase()) || String(m.id) === query) && (mode === 'all' || maskBit(player.missions, m.id - 1) === (mode === 'completed')) && (type === 'all' || missionKind(m) === type))
-    .sort((a, b) => a.level - b.level
-      || missionSlotGroups.findIndex(group => group.kind === missionKind(a)) - missionSlotGroups.findIndex(group => group.kind === missionKind(b))
-      || a.name.localeCompare(b.name) || a.id - b.id);
+    .sort(compareEditorMissions);
   const complete = (id: number, value: boolean) => {
     if (!player.missions || player.missions.length !== 128) return;
     const m = data.catalog.missions.find(v => v.id === id)!;
@@ -341,7 +341,8 @@ export function EditorMissions({
   </section>)}</div><div className="player-editor-search player-editor-mission-search"><input type="search" placeholder="Search missions…" aria-label="Search missions" value={query} onChange={e => setQuery(e.target.value)} /><select aria-label="Mission completion filter" className="styled-select" value={mode} onChange={e => setMode(e.target.value)}><option value="all">All missions</option><option value="completed">Completed</option><option value="incomplete">Incomplete</option></select><select aria-label="Mission type filter" className="styled-select" value={type} onChange={e => setType(e.target.value)}><option value="all">All types</option><option value="nano">Nano</option><option value="guide">Guide</option><option value="world">World</option></select></div><PlannerScroll label="Mission completion" className="player-editor-scroll">{missions.map(m => {
         const done = maskBit(player.missions, m.id - 1),
           active = player.tasks.some(t => m.tasks.includes(t.task));
-        return <div className="player-editor-mission" key={m.id}><label><input type="checkbox" disabled={player.missions?.length !== 128 || m.id < 1 || m.id > 1024} checked={done} onChange={e => complete(m.id, e.target.checked)} /><Icon src={m.icon || '/minimap/mapicons/mission_start_npc.png'} size={36} className="player-editor-mission-icon" /><span className="player-editor-mission-name">{m.name}<small>Lv {m.level} {missionKind(m) === 'nano' ? 'Nano' : missionKind(m) === 'guide' ? 'Guide' : 'World'}</small></span></label><PlannerButton type="button" disabled={!canStartMission(player, m, slots)} onClick={() => {
+        const originLabel = missionOriginLabel(m);
+        return <div className="player-editor-mission" key={m.id}><label><input type="checkbox" disabled={player.missions?.length !== 128 || m.id < 1 || m.id > 1024} checked={done} onChange={e => complete(m.id, e.target.checked)} /><Icon src={m.icon || '/minimap/mapicons/mission_start_npc.png'} size={36} className="player-editor-mission-icon" /><span className="player-editor-mission-name">{m.name}<small>Lv {m.level} {missionKind(m) === 'nano' ? 'Nano' : missionKind(m) === 'guide' ? 'Guide' : 'World'}{originLabel && ` (${originLabel})`}</small></span></label><PlannerButton type="button" disabled={!canStartMission(player, m, slots)} onClick={() => {
             const t = {
               key: `new:${crypto.randomUUID()}`,
               task: m.task,
@@ -354,12 +355,12 @@ export function EditorMissions({
           }}>{active ? 'Active' : 'Start'}</PlannerButton></div>;
       })}</PlannerScroll></PlannerPanel>;
 }
-function EditorUnlockSection({ title, icon, disabled, onUnlock, children }: {
-  title: string; icon: string; disabled: boolean; onUnlock: () => void; children: ReactNode;
+function EditorUnlockSection({ title, icon, disabled, onUnlock, reset, children }: {
+  title: string; icon: string; disabled: boolean; onUnlock: () => void; reset: ReactNode; children: ReactNode;
 }) {
   const id = useId();
   return <section className="player-editor-unlock-section" aria-labelledby={id}>
-    <header className="player-editor-unlock-heading"><h3 id={id}><Icon src={icon} size={28} />{title}</h3><PlannerButton type="button" aria-label={`Unlock all ${title}`} disabled={disabled} onClick={onUnlock}>Unlock All</PlannerButton></header>
+    <header className="player-editor-unlock-heading"><h3 id={id}><Icon src={icon} size={28} />{title}</h3><div className="planner-panel-tools"><PlannerButton type="button" aria-label={`Unlock all ${title}`} disabled={disabled} onClick={onUnlock}>Unlock All</PlannerButton>{reset}</div></header>
     <div className="player-editor-unlock-list">{children}</div>
   </section>;
 }
@@ -373,8 +374,8 @@ export function EditorUnlocks({ player, data, build, onChange }: {
 }) {
   const warp = BigInt.asUintN(32, BigInt(player.profile.WarpLocationFlag));
   const banks = [['Gold', 8], ['Emerald', 2], ['Ruby', 1], ['Sapphire', 4]] as const;
-  return <PlannerPanel title="Unlocks"><div className="player-editor-unlocks">
-    {build === 'retrobution' && <EditorUnlockSection title="Banks" icon="/minimap/mapicons/bank_npc.png" disabled={(Number(player.profile.BankOwnership) & 15) === 15} onUnlock={() => onChange({ ...player, profile: { ...player.profile, BankOwnership: Number(player.profile.BankOwnership) | 15 } })}>
+  return <PlannerPanel title="Unlocks" tools={<ResetAllButton player={player} section="unlocks" label="Unlocks" data={data} build={build} onChange={onChange} />}><div className="player-editor-unlocks">
+    {build === 'retrobution' && <EditorUnlockSection title="Banks" icon="/minimap/mapicons/bank_npc.png" disabled={(Number(player.profile.BankOwnership) & 15) === 15} onUnlock={() => onChange({ ...player, profile: { ...player.profile, BankOwnership: Number(player.profile.BankOwnership) | 15 } })} reset={<ResetAllButton player={player} section="banks" label="Banks" data={data} build={build} onChange={onChange} />}>
       {banks.map(([name, bit]) => <label key={name}><input type="checkbox" checked={Boolean(Number(player.profile.BankOwnership) & bit)} onChange={e => onChange({ ...player, profile: { ...player.profile, BankOwnership: e.target.checked ? Number(player.profile.BankOwnership) | bit : Number(player.profile.BankOwnership) & ~bit } })} /><Icon src={`/minimap/mapicons/${name.toLowerCase()}_bank_npc.png`} size={44} /><span>{name} Bank</span></label>)}
     </EditorUnlockSection>}
     {(build === 'retrobution' ? ['scamper', 'woosh', 'skyway'] as const : ['scamper', 'skyway'] as const).map(kind => {
@@ -395,7 +396,7 @@ export function EditorUnlocks({ player, data, build, onChange }: {
           const skyways = routes.reduce((flags, t) => setMaskBit(flags, t.id - 1, true), player.skyways!);
           onChange({ ...player, skyways });
         }
-      }}>
+      }} reset={<ResetAllButton player={player} section={kind} label={kind === 'skyway' ? 'Skyway' : kind.toUpperCase()} data={data} build={build} onChange={onChange} />}>
         {routes.map(t => <label key={t.id}><input type="checkbox" disabled={!supported} checked={unlocked(t.id)} onChange={e => onChange(kind !== 'skyway' ? { ...player, profile: { ...player.profile, WarpLocationFlag: String(e.target.checked ? warp | 1n << BigInt(t.id - 1) : warp & ~(1n << BigInt(t.id - 1))) } } : { ...player, skyways: setMaskBit(player.skyways!, t.id - 1, e.target.checked) })} /><EditorAreaIcon area={data.areas.find(area => area.fullName === t.name)} fallback={icon} /><span>{t.name}</span></label>)}
       </EditorUnlockSection>;
     })}
@@ -405,21 +406,23 @@ export function EditorUnlocks({ player, data, build, onChange }: {
 export function EditorRecords({
   player,
   data,
+  build,
   onChange
 }: {
   player: EditorPlayer;
   data: PlayerEditorData;
+  build: string;
   onChange: (p: EditorPlayer) => void;
 }) {
   const allRedeemed = data.codes.every(code => player.codes.includes(code.code));
-  return <><PlannerPanel title="Codes" tools={<PlannerButton type="button" disabled={allRedeemed} onClick={() => onChange({ ...player, codes: [...new Set([...player.codes, ...data.codes.map(code => code.code)])] })}>Redeem All</PlannerButton>}>
+  return <><PlannerPanel title="Codes" tools={<><PlannerButton type="button" disabled={allRedeemed} onClick={() => onChange({ ...player, codes: [...new Set([...player.codes, ...data.codes.map(code => code.code)])] })}>Redeem All</PlannerButton><ResetAllButton player={player} section="codes" label="Codes" data={data} build={build} onChange={onChange} /></>}>
     <small className="muted">Changes redemption history only; rewards are unchanged.</small>
     {data.codes.length ? <PlannerScroll label="Codes" className="player-editor-scroll player-editor-codes" contentClassName="player-editor-unlock-list">{data.codes.map(code => <label key={code.id}>
       <input type="checkbox" checked={player.codes.includes(code.code)} onChange={event => onChange({ ...player, codes: event.target.checked ? [...player.codes, code.code] : player.codes.filter(value => value !== code.code) })} />
       <Icon src={code.icon} size={44} /><span><code>{code.code}</code></span>
     </label>)}</PlannerScroll> : <p className="muted">No codes available.</p>}
   </PlannerPanel>
-    <EditorRacingHistory player={player} data={data} onChange={onChange} /></>;
+    <EditorRacingHistory player={player} data={data} build={build} onChange={onChange} /></>;
 }
 
 function racingTime(seconds: string): string {
@@ -431,7 +434,7 @@ function racingDate(timestamp: string): string {
   const formatted = dateInput(Number(timestamp)).replace('T', ' ');
   return formatted ? `${formatted} UTC` : 'Unknown date';
 }
-function EditorRacingHistory({ player, data, onChange }: { player: EditorPlayer; data: PlayerEditorData; onChange: (player: EditorPlayer) => void }) {
+function EditorRacingHistory({ player, data, build, onChange }: { player: EditorPlayer; data: PlayerEditorData; build: string; onChange: (player: EditorPlayer) => void }) {
   const courses = data.racingCourses.filter(course => course.inGame).sort((a, b) => a.id - b.id);
   const orderedRaces = [...player.races].sort((a, b) => {
     if (a.course !== b.course) return a.course - b.course;
@@ -454,10 +457,10 @@ function EditorRacingHistory({ player, data, onChange }: { player: EditorPlayer;
     if (!Number.isSafeInteger(score) || score < 0 || score > 2147483647) return [];
     return [{ course: course.id, score, rings: course.podCount, time: String(seconds) }];
   });
-  return <PlannerPanel title="Racing History" tools={<PlannerButton type="button" disabled={!missingResults.length} onClick={() => {
+  return <PlannerPanel title="Racing History" tools={<><PlannerButton type="button" disabled={!missingResults.length} onClick={() => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     onChange({ ...player, races: [...player.races, ...missingResults.map(result => ({ ...result, key: `new:${crypto.randomUUID()}`, timestamp }))] });
-  }}>Fill All</PlannerButton>}>
+  }}>Fill All</PlannerButton><ResetAllButton player={player} section="races" label="Racing History" data={data} build={build} onChange={onChange} /></>}>
     <form className="player-editor-race-form" aria-label="Add racing result" onSubmit={event => {
       event.preventDefault();
       if (!canAdd || !course) return;

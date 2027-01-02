@@ -65,6 +65,7 @@ export interface EditorSnapshot {
 export interface EditorMission {
   icon?: string;
   kind?: 'nano' | 'guide' | 'world';
+  origin?: 'academy' | 'future' | 'general';
   id: number;
   name: string;
   task: number;

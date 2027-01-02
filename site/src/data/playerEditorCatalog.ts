@@ -1,6 +1,7 @@
 import type { Area, CodeIndexEntry, InfectedZone, Mission, MissionIndexEntry, Nano, PlayerStatsRow } from './types';
 import type { EditorCatalog, EditorMission } from './playerEditor';
 import { loadChunk } from './useEntity';
+import { classifyMissionOrigins } from './playerMissionOrigins';
 export interface EditorPosition {
   name: string;
   area: string;
@@ -32,12 +33,15 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
   const courses = (Object.values(courseBucket) as InfectedZone[]).sort((a, b) => a.name.localeCompare(b.name));
   const chunks = await Promise.all([...new Set(index.map(m => Math.floor(m.id / 250)))].map(c => loadChunk(build, 'missions', c)));
   const missions = chunks.flatMap(c => Object.values(c) as Mission[]);
+  const areas = Object.values(areaBucket) as Area[];
+  const origins = classifyMissionOrigins(missions, areas);
   // Generated task order is progression order. No later-task selection is exposed.
   const entries: EditorMission[] = missions.map(m => {
     const task = m.tasks.find(t => t.state === 'SuccessTask' || !t.state);
     return {
       id: m.id,
       kind: m.type === 'Guide' ? 'guide' : m.type === 'Nano' ? 'nano' : 'world',
+      origin: origins.get(m.id) ?? 'general',
       name: m.name,
       icon: (m.startNPC ?? m.journalNPC)?.icon,
       task: task?.id ?? 0,
@@ -48,7 +52,6 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
       requiredMissions: m.requiredMissions.map(required => Number(required.id))
     };
   });
-  const areas = Object.values(areaBucket) as Area[];
   const positions = areas.flatMap(area => area.npcs.filter(n => n.instanceID === 0 && n.showOnMap && n.points.length <= 1).map(n => ({
     name: n.ref.name,
     area: area.id,
@@ -93,7 +96,8 @@ export async function loadPlayerEditorData(build: string): Promise<PlayerEditorD
       nanos: nanoList.map(n => ({
         id: n.id,
         skills: n.powers.map(p => p.skillId),
-        level: mandatory.find(base => base.id === n.id && base.obtainable !== false)?.awardLevel ?? n.awardLevel,
+        // Buttercup is exempt from Academy level requirements in the editor.
+        level: academy && n.name === 'Buttercup' ? 1 : mandatory.find(base => base.id === n.id && base.obtainable !== false)?.awardLevel ?? n.awardLevel,
         missions: n.missionsRewarding.map(m => Number(m.id)),
         available: n.obtainable !== false,
         mandatory: mandatory.some(base => base.id === n.id && base.obtainable !== false) && n.obtainable !== false
